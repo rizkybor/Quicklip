@@ -80,8 +80,11 @@ body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; -webki
   .label { @apply text-[13px] leading-5 font-medium; }
   .hint { @apply text-[13px] leading-5; color: var(--text-muted); }
   .hint-error { color: var(--danger); }
-  .input { @apply h-10 px-3 rounded-md border w-full; font: inherit; background: var(--surface); border-color: var(--border-strong); color: var(--text); }
-  .input::placeholder { color: var(--text-muted); }
+  /* Area ketik selalu putih dengan teks gelap (juga di tema gelap) supaya jelas mana yang bisa diisi. */
+  .input { @apply h-10 px-3 rounded-md border w-full; font: inherit; background: #fff; border-color: var(--color-ink-300); color: var(--color-ink-950); caret-color: var(--color-ink-950); color-scheme: light; }
+  .input::placeholder { color: var(--color-ink-500); }
+  .input:disabled { background: var(--color-ink-100); color: var(--color-ink-500); }
+  select.input option { background: #fff; color: var(--color-ink-950); }
   .input:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-color: var(--focus-ring); }
   textarea.input { @apply h-auto py-2 leading-5; }
   select.input { @apply pr-8; }

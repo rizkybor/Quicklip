@@ -104,8 +104,8 @@ function onDrop(e: DragEvent) {
 
     <form v-else class="flex items-center gap-2" @submit.prevent="importLink">
       <div class="relative flex-1 min-w-0">
-        <Link2 class="size-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input v-model="link" class="input w-full !pl-9 !border-transparent !bg-transparent focus:!border-line-strong" type="url" inputmode="url"
+        <Link2 class="size-4 text-ink-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-[1]" />
+        <input v-model="link" class="input w-full !pl-9 !border-white" type="url" inputmode="url"
           aria-label="Link video YouTube atau Vidio" :placeholder="dragging ? 'Lepas untuk mengunggah' : narrow ? 'Tempel link video' : 'Tempel link YouTube atau Vidio, atau seret video ke sini'" :disabled="importing">
       </div>
       <button v-if="link.trim()" class="btn btn-primary btn-sm shrink-0" :disabled="importing || !!vidioBlocked || (isVidio && !rights)">{{ importing ? 'Mengimpor…' : 'Impor' }}</button>
