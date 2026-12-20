@@ -17,11 +17,30 @@ from . import api, config
 
 log = logging.getLogger("quicklip.importer")
 
-FORMAT = (
-    "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/"
-    "bv*[height<=1080]+ba/"
-    "b[height<=1080]/b"
-)
+AUDIO_RESERVE = 400 * 1024 ** 2  # audio m4a ~128 kbps × 3 jam ≈ 170 MB, plus kelonggaran
+
+
+def format_for(max_bytes: int) -> str:
+    """Kualitas terbaik yang muat di bawah batas: 1080p → 720p → 480p.
+
+    `filesize<?` meloloskan format yang ukurannya tidak diketahui; untuk itu hook unduhan
+    tetap menghentikan unduhan bila ternyata melewati batas.
+    """
+    v = max(max_bytes - AUDIO_RESERVE, 64 * 1024 ** 2)
+    parts = []
+    for h in (1080, 720, 480):
+        parts += [f"bv*[height<={h}][ext=mp4][filesize<?{v}]+ba[ext=m4a]",
+                  f"bv*[height<={h}][filesize<?{v}]+ba"]
+    parts += [f"b[height<=720][filesize<?{max_bytes}]", f"b[filesize<?{max_bytes}]"]
+    return "/".join(parts)
+
+
+def _gb(n: int) -> str:
+    return f"{n / 1024 ** 3:.0f} GB"
+
+
+class TooLarge(DownloadError):
+    pass
 
 
 class ImportRejected(Exception):
@@ -97,7 +116,7 @@ def _import(video_id: str) -> None:
         last["t"] = now
         total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
         if total and total > ctx["max_bytes"]:
-            raise DownloadError("File di YouTube lebih besar dari batas 2 GB.")
+            raise TooLarge(f"Video ini lebih besar dari batas {_gb(ctx['max_bytes'])}, bahkan di kualitas terendah. Potong videonya atau unggah file yang lebih kecil.")
         try:
             api.import_event(video_id, "progress", downloaded=int(d.get("downloaded_bytes") or 0), total=int(total))
         except requests.HTTPError as e:
@@ -105,7 +124,7 @@ def _import(video_id: str) -> None:
                 raise DownloadError("Import dibatalkan.") from e
 
     opts = _base_opts() | {
-        "format": FORMAT,
+        "format": format_for(ctx["max_bytes"]),
         "merge_output_format": "mp4",
         "outtmpl": str(tmp_base) + ".%(ext)s",
         "progress_hooks": [hook],
@@ -147,6 +166,8 @@ def _friendly(e: Exception) -> str:
         return "Video tidak tersedia (dihapus, diblokir di wilayah ini, atau link salah)."
     if "members-only" in low or "join this channel" in low:
         return "Video khusus member channel tidak bisa diimpor."
-    if "2 gb" in low:
-        return "File di YouTube lebih besar dari batas 2 GB."
+    if isinstance(e, TooLarge) or "lebih besar dari batas" in low:
+        return msg[msg.find("Video ini"):] if "Video ini" in msg else msg
+    if "requested format is not available" in low:
+        return "Tidak ada kualitas video yang muat di bawah batas ukuran. Potong videonya atau unggah file yang lebih kecil."
     return "Gagal mengimpor dari YouTube: " + msg.replace("ERROR: ", "")[:300]

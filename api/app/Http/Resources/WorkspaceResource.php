@@ -22,6 +22,7 @@ class WorkspaceResource extends JsonResource
             'watermark_text' => $this->watermark_text,
             'watermark_default' => (bool) $this->watermark_default,
             'watermark_style' => $this->watermarkStyle(),
+            'max_video_bytes' => config('quicklip.upload.max_bytes'),
             'channels_count' => $this->channels()->count(),
             'subscription' => $this->subscriptions()->where('status', 'active')->latest('period_end')->first()?->only(['status', 'interval', 'period_end', 'gateway']),
         ];
