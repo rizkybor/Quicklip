@@ -2,8 +2,12 @@
 import { X, Play, Pause, Flag, FlagOff, Repeat } from 'lucide-vue-next'
 // Clip manual: kreator menandai titik mulai & akhir sendiri di video proxy, lalu lanjut ke editor.
 // Timeline "zoom" di sekitar titik Mulai memberi panduan durasi (15/30/45/60 dtk …) untuk memilih Akhir.
-const props = defineProps<{ video: any }>()
-const emit = defineEmits<{ close: [] }>()
+/**
+ * `pick` = mode "tambah potongan" untuk clip gabungan: tidak membuat clip baru, tapi mengembalikan
+ * rentang terpilih lewat event `picked`. `maxMs` = sisa durasi yang masih boleh dipakai.
+ */
+const props = defineProps<{ video: any, pick?: { maxMs: number, excludeClipId?: string, used?: { start_ms: number, end_ms: number }[], initial?: { start_ms: number, end_ms: number } } }>()
+const emit = defineEmits<{ close: [], picked: [seg: { start_ms: number, end_ms: number }] }>()
 const { api } = useApi()
 const toast = useToast()
 const player = ref<HTMLVideoElement>()
@@ -11,19 +15,22 @@ const zoomBar = ref<HTMLElement>()
 const now = ref(0)
 const playing = ref(false)
 const totalMs = computed(() => (props.video.duration_sec || 0) * 1000)
-const start = ref(0)
-const end = ref(Math.min(30000, totalMs.value))
-const startMarked = ref(false)
+// Mode edit potongan: mulai dari rentang potongan yang sedang diedit.
+const initial = props.pick?.initial
+const start = ref(initial?.start_ms ?? 0)
+const end = ref(initial?.end_ms ?? Math.min(props.pick ? Math.max(1000, Math.min(30000, props.pick.maxMs)) : 30000, totalMs.value))
+const startMarked = ref(!!initial)
 const busy = ref(false)
 let stopAt: number | null = null
 
-const MIN = 5000
-const MAX = 180000
+const MIN = props.pick ? 1000 : 5000
+const MAX = props.pick ? Math.max(0, props.pick.maxMs) : 180000
 const PRESETS = [15, 30, 45, 60, 90]
 const MARKS = [15, 30, 45, 60, 90, 120, 180]
 
 const length = computed(() => end.value - start.value)
-const error = computed(() => length.value < MIN ? 'Minimal 5 detik.' : length.value > MAX ? 'Maksimal 3 menit.' : '')
+const error = computed(() => length.value < MIN ? `Minimal ${MIN / 1000} detik.` : length.value > MAX
+  ? (props.pick ? `Sisa durasi clip tinggal ${timecode(MAX)} (maks 3 menit total).` : 'Maksimal 3 menit.') : '')
 const zone = computed(() => error.value ? 'bad' : length.value <= 60000 && length.value >= 15000 ? 'ideal' : 'ok')
 const zoneText = computed(() => ({
   bad: error.value,
@@ -113,11 +120,28 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); markEnd() }
   else if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); playing.value ? player.value?.pause() : player.value?.play() }
 }
-onMounted(() => window.addEventListener('keydown', onKey))
+onMounted(() => { window.addEventListener('keydown', onKey); if (initial) nextTick(() => seek(initial.start_ms)) })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+
+// Mode pick: rentang clip lain dari video yang sama sebagai pintasan.
+const otherClips = ref<any[]>([])
+if (props.pick) {
+  api<any>(`/videos/${props.video.id}/clips`).then((r) => {
+    otherClips.value = (r.data ?? []).filter((c: any) => c.id !== props.pick?.excludeClipId && !c.merged)
+  }).catch(() => {})
+}
+const isUsed = (c: any) => (props.pick?.used ?? []).some(u => c.start_ms < u.end_ms && c.end_ms > u.start_ms)
+function useClip(c: any) {
+  start.value = c.start_ms; end.value = c.end_ms; startMarked.value = true
+  seek(c.start_ms)
+}
 
 async function create() {
   if (error.value) return
+  if (props.pick) {
+    emit('picked', { start_ms: Math.round(start.value), end_ms: Math.round(end.value) })
+    return
+  }
   busy.value = true
   try {
     const res = await api<any>(`/videos/${props.video.id}/clips`, { method: 'POST', body: { start_ms: start.value, end_ms: end.value } })
@@ -136,7 +160,7 @@ const ZONE_CLS = { ideal: 'text-success border-success/50 bg-success/10', ok: 't
       style="box-shadow: var(--shadow-overlay)" role="dialog" aria-modal="true" aria-labelledby="mc-title">
       <div class="flex items-start gap-3">
         <div class="flex-1 min-w-0">
-          <h2 id="mc-title" class="text-xl font-semibold leading-7">Buat clip manual</h2>
+          <h2 id="mc-title" class="text-xl font-semibold leading-7">{{ pick?.initial ? 'Ubah potongan' : pick ? 'Tambah potongan' : 'Buat clip manual' }}</h2>
           <p class="hint">Putar video, tandai <b class="text-fg">Mulai</b>, lalu ikuti panduan durasi untuk menentukan <b class="text-fg">Akhir</b>.</p>
         </div>
         <button class="btn btn-ghost btn-sm !px-2" aria-label="Tutup" @click="emit('close')"><X /></button>
@@ -230,11 +254,23 @@ const ZONE_CLS = { ideal: 'text-success border-success/50 bg-success/10', ok: 't
         </div>
       </div>
 
+      <div v-if="pick && otherClips.length" class="flex flex-col gap-1.5">
+        <span class="eyebrow">Atau ambil dari clip lain</span>
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <button v-for="c in otherClips" :key="c.id" type="button"
+            class="shrink-0 rounded-md border px-2.5 py-1.5 text-left max-w-[220px] hover:border-line-strong transition-colors"
+            :class="start === c.start_ms && end === c.end_ms ? 'border-accent bg-accent-soft' : 'border-line'" @click="useClip(c)">
+            <span class="block text-[13px] font-semibold truncate">{{ c.title || c.hook || 'Clip' }}</span>
+            <span class="block mono text-[11px] text-muted">{{ timecode(c.start_ms) }} → {{ timecode(c.end_ms) }}<span v-if="isUsed(c)" class="font-sans text-warning"> · sudah dipakai</span></span>
+          </button>
+        </div>
+      </div>
+
       <div class="flex flex-col-reverse sm:flex-row sm:items-center gap-2 sm:gap-3">
         <p class="hint text-xs flex-1">Bisa dirapikan lagi di editor (menempel ke awal/akhir kalimat).<span class="hidden sm:inline"> Pintasan: <span class="kbd">I</span> Mulai, <span class="kbd">O</span> Akhir.</span></p>
         <div class="grid grid-cols-2 sm:flex gap-2">
           <button class="btn btn-ghost" @click="emit('close')">Batal</button>
-          <button class="btn btn-primary" :disabled="busy || !!error || !video.proxy_url" @click="create">{{ busy ? 'Membuat…' : 'Buat clip' }}</button>
+          <button class="btn btn-primary" :disabled="busy || !!error || !video.proxy_url" @click="create">{{ pick?.initial ? 'Simpan potongan' : pick ? 'Tambahkan potongan' : busy ? 'Membuat…' : 'Buat clip' }}</button>
         </div>
       </div>
     </div>

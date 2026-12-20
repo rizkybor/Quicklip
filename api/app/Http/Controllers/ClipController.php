@@ -108,7 +108,7 @@ class ClipController extends Controller
             'dub_enabled' => ['sometimes', 'boolean'],
             'dub_offset_ms' => ['sometimes', 'integer', 'min:0', 'max:'.Clip::MAX_MS],
             'dub_source_volume' => ['sometimes', 'integer', 'between:0,100'],
-            'caption_overrides.*' => ['nullable', 'string', 'max:40'],
+            'caption_overrides.*' => ['nullable', 'string', 'max:80'],
             'crop' => ['sometimes', 'array'],
             'crop.x' => ['sometimes', 'numeric', 'between:0,1'],
             'crop.mode' => ['sometimes', 'in:center,manual,face,fit'],
@@ -171,7 +171,8 @@ class ClipController extends Controller
             }
         }
         if (isset($data['caption_overrides'])) {
-            $data['caption_overrides'] = collect(array_merge($clip->caption_overrides ?? [], $data['caption_overrides']))
+            // `+` (bukan array_merge) supaya indeks kata angka ("2") tidak dinomori ulang ke kata lain.
+            $data['caption_overrides'] = collect($data['caption_overrides'] + ($clip->caption_overrides ?? []))
                 ->reject(fn ($v) => $v === null || $v === '')->all();
         }
 

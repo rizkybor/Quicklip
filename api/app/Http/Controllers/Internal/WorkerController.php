@@ -164,6 +164,7 @@ class WorkerController
         $overrides = collect($clip->caption_overrides ?? [])->reject(fn ($v, $k) => str_starts_with((string) $k, 't'))->all();
         $clip->update([
             'translated_words' => array_map(fn ($w) => ['w' => $w['w'], 's' => $w['s'], 'e' => $w['e']], $d['words']),
+            'translated_from' => $clip->sourceFingerprint(),
             'caption_language' => 'id',
             'caption_overrides' => $overrides,
             'translation_status' => 'done',

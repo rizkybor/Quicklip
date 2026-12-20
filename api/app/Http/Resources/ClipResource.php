@@ -84,6 +84,7 @@ class ClipResource extends JsonResource
             // Konteks ±20 detik untuk memperluas trim di editor.
             'transcript' => $this->when($detail, fn () => $this->words(20000)),
             'translation' => $this->when($detail, fn () => $this->translatedWords()),
+            'translation_stale' => $this->when($detail, fn () => $this->translationStale()),
             'dub_captions' => $this->when($detail, fn () => $this->hasDub() ? $this->dubCaptionWords() : []),
             'dub_original' => $this->when($detail, fn () => $this->dub_translated_words ? implode(' ', array_column($this->dub_words ?? [], 'w')) : null),
             'niche' => $this->when($detail, fn () => $this->video->niche ? [
