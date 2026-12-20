@@ -45,20 +45,18 @@ async function upload(file: File) {
   }
 }
 
-// FR-INGEST-02: import link YouTube, hanya video dari channel sendiri yang sudah terhubung
+// FR-INGEST-02: import link YouTube publik; kredit ke pemilik asli selalu dicantumkan
 const link = ref('')
-const rights = ref(false)
 const importing = ref(false)
 const YT = /^(https?:\/\/)?((www|m|music)\.)?(youtube\.com\/(watch\?|shorts\/|live\/)|youtu\.be\/)/i
 
 async function importLink() {
   if (!YT.test(link.value.trim())) return toast.error('Link tidak dikenali', 'Tempel link video YouTube, mis. youtube.com/watch?v=…')
-  if (!rights.value) return toast.error('Konfirmasi hak dulu', 'Centang pernyataan bahwa video ini milikmu.')
   importing.value = true
   try {
-    const res = await api<any>('/imports', { method: 'POST', body: { url: link.value.trim(), rights_confirmed: true } })
-    toast.success('Import dimulai', 'Kami cek kepemilikan channel, lalu unduh videonya. Pantau progresnya di daftar.')
-    link.value = ''; rights.value = false
+    const res = await api<any>('/imports', { method: 'POST', body: { url: link.value.trim() } })
+    toast.success('Import dimulai', 'Videonya sedang diunduh. Pantau progresnya di daftar.')
+    link.value = ''
     emit('imported', res.data)
   } catch (e: any) {
     toast.error('Tidak bisa mengimpor', e.message)
@@ -102,13 +100,13 @@ function onDrop(e: DragEvent) {
     <div class="flex items-center gap-3">
       <span class="size-9 rounded-md bg-soft grid place-items-center shrink-0"><Link2 class="size-4" /></span>
       <input v-model="link" class="input flex-1" type="url" inputmode="url" aria-label="Link video YouTube"
-        placeholder="Atau tempel link video YouTube dari channel kamu" :disabled="importing">
+        placeholder="Atau tempel link video YouTube" :disabled="importing">
       <button class="btn shrink-0" :disabled="importing || !link.trim()">Impor</button>
     </div>
-    <label class="flex items-start gap-2 text-[13px] text-muted pl-12">
-      <input v-model="rights" type="checkbox" class="mt-0.5">
-      <span>Video ini milik channel saya yang terhubung di Pengaturan, atau saya punya izin tertulis untuk memakainya.</span>
-    </label>
+    <p class="text-[13px] text-muted pl-12">
+      Nama channel pemilik dan link video asli otomatis dicantumkan di deskripsi setiap clip.
+      Pakai ulang video orang lain bisa kena klaim hak cipta atau tidak lolos monetisasi YouTube.
+    </p>
   </form>
   </div>
 </template>

@@ -79,32 +79,34 @@ class YoutubeImportTest extends TestCase
         }
     }
 
-    public function test_requires_rights_confirmation_and_connected_channel(): void
+    public function test_imports_video_from_any_channel_without_connected_channel_or_checkbox(): void
     {
         $token = $this->postJson('/api/auth/register', ['name' => 'Budi', 'email' => 'budi@example.com', 'password' => 'rahasia123'])->json('token');
         $auth = ['Authorization' => 'Bearer '.$token];
-        $url = 'https://youtu.be/wEiWY341GI0';
 
-        $this->postJson('/api/imports', ['url' => $url], $auth)->assertUnprocessable()->assertJsonValidationErrors('rights_confirmed');
-        $this->postJson('/api/imports', ['url' => $url, 'rights_confirmed' => true], $auth)
-            ->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'Hubungkan channel'));
-        $this->assertSame([], $this->dispatched);
-    }
-
-    public function test_import_rejects_video_from_channel_not_owned(): void
-    {
-        $auth = $this->proWorkspaceWithChannel();
-        $id = $this->postJson('/api/imports', ['url' => 'https://youtu.be/wEiWY341GI0', 'rights_confirmed' => true], $auth)
+        $id = $this->postJson('/api/imports', ['url' => 'https://youtu.be/wEiWY341GI0'], $auth)
             ->assertStatus(202)->assertJsonPath('data.status', 'importing')->json('data.id');
         $this->assertSame([['import', $id]], $this->dispatched);
 
         $this->postJson("/api/internal/imports/{$id}/events", [
-            'type' => 'meta', 'title' => 'Pertandingan orang lain', 'channel_id' => 'UCeJlXGyEl7kBgQJKADAHM3A', 'duration_sec' => 600,
-        ], $this->worker())->assertOk()->assertJsonPath('ok', false);
+            'type' => 'meta', 'title' => 'Pertandingan orang lain', 'channel_id' => 'UCeJlXGyEl7kBgQJKADAHM3A',
+            'channel_title' => 'FFF', 'duration_sec' => 600,
+        ], $this->worker())->assertOk()->assertJsonPath('ok', true);
 
         $video = SourceVideo::find($id);
-        $this->assertSame('failed', $video->status);
-        $this->assertStringContainsString('bukan dari channel', $video->error);
+        $this->assertSame('importing', $video->status);
+        $this->assertNull($video->rights_confirmed_at);
+        $this->assertSame('Sumber: FFF · YouTube', $video->sourceCredit()['overlay']);
+    }
+
+    public function test_live_streams_are_still_rejected(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $id = $this->postJson('/api/imports', ['url' => 'https://youtu.be/wEiWY341GI0'], $auth)->json('data.id');
+        $this->postJson("/api/internal/imports/{$id}/events", [
+            'type' => 'meta', 'title' => 'Live', 'channel_id' => 'UCeJlXGyEl7kBgQJKADAHM3A', 'is_live' => true,
+        ], $this->worker())->assertOk()->assertJsonPath('ok', false);
+        $this->assertSame('failed', SourceVideo::find($id)->status);
         // worker berhenti: event berikutnya ditolak
         $this->postJson("/api/internal/imports/{$id}/events", ['type' => 'imported'], $this->worker())->assertStatus(409);
     }

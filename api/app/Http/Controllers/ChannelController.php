@@ -27,7 +27,7 @@ class ChannelController extends Controller
 
         $data = $request->validate([
             'title' => ['required', 'string', 'max:100'],
-            // Mode mock: isi ID channel asli (UC…) supaya import link YouTube bisa memverifikasi kepemilikan.
+            // Mode mock: ID channel asli (UC…) opsional, dipakai untuk mencocokkan video milik sendiri.
             'channel_id' => ['nullable', 'string', 'regex:/^UC[A-Za-z0-9_-]{22}$/'],
         ], ['channel_id.regex' => 'ID channel YouTube diawali "UC" dan panjangnya 24 karakter.']);
         abort_if(! empty($data['channel_id']) && $ws->channels()->where('channel_id', $data['channel_id'])->exists(), 409, 'Channel ini sudah terhubung.');
