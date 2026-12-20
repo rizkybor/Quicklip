@@ -45,6 +45,7 @@ class ClipController extends Controller
             'caption_style.uppercase' => ['sometimes', 'boolean'],
             'caption_style.emoji' => ['sometimes', 'boolean'],
             'caption_overrides' => ['sometimes', 'array'],
+            'caption_language' => ['sometimes', 'in:source,id'],
             'caption_overrides.*' => ['nullable', 'string', 'max:40'],
             'crop' => ['sometimes', 'array'],
             'crop.x' => ['sometimes', 'numeric', 'between:0,1'],
@@ -77,7 +78,10 @@ class ClipController extends Controller
                 ->reject(fn ($v) => $v === null || $v === '')->all();
         }
 
-        $visual = array_intersect_key($data, array_flip(['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'crop', 'source_credit', 'channel_watermark']));
+        $visual = array_intersect_key($data, array_flip(['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark']));
+        if (($data['caption_language'] ?? null) === 'id' && empty($clip->translated_words)) {
+            abort(409, 'Terjemahan belum ada. Klik "Terjemahkan" dulu.');
+        }
         $clip->fill($data);
         $visualChanged = $visual && $clip->isDirty(array_keys($visual));
         $clip->edited = $clip->edited || $clip->isDirty();
@@ -101,6 +105,19 @@ class ClipController extends Controller
         $clip->delete();
 
         return response()->noContent();
+    }
+
+    /** Terjemahkan caption clip ke Bahasa Indonesia (dikerjakan worker, satu panggilan Claude). */
+    public function translate(Clip $clip, Pipeline $pipeline)
+    {
+        $this->ensureOwned($clip);
+        abort_if($clip->translation_status === 'pending', 409, 'Terjemahan sedang diproses.');
+        abort_if(empty($clip->load('video.transcript')->sourceWords()), 422, 'Clip ini tidak punya ucapan untuk diterjemahkan.');
+
+        $clip->update(['translation_status' => 'pending', 'translation_error' => null]);
+        $pipeline->dispatchTranslate($clip);
+
+        return new ClipResource($clip->load(['video.transcript', 'publications.channel']));
     }
 
     /** Render final 1080×1920 on-demand (saat download/publish). */

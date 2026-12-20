@@ -43,6 +43,11 @@ class YoutubeImportTest extends TestCase
             {
                 $this->log[] = ['render', $clip->id, $quality];
             }
+
+            public function dispatchTranslate($clip): void
+            {
+                $this->log[] = ['translate', $clip->id];
+            }
         });
     }
 
@@ -205,6 +210,58 @@ class YoutubeImportTest extends TestCase
             'youtube_channel_id' => $channel, 'title' => 'Gol — Persija vs Persib', 'description' => null,
             'tags' => ['#Shorts', '#sepakbola', '#gol'], 'privacy' => 'public',
         ], $auth)->assertSuccessful()->assertJsonPath('data.description', $credit);
+    }
+
+    public function test_captions_can_be_translated_to_indonesian_and_switched_back(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '15-30', 'max_clips' => 3, 'translate_to' => 'id'], $auth)
+            ->assertStatus(202)->json('data.id');
+        $this->assertSame('id', $this->getJson("/api/internal/jobs/{$job}", $this->worker())->json('job.settings.translate_to'));
+
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'transcript', 'language' => 'en', 'words' => [
+            ['w' => 'What', 's' => 0, 'e' => 300, 'sp' => 0], ['w' => 'a', 's' => 300, 'e' => 400, 'sp' => 0],
+            ['w' => 'save!', 's' => 400, 'e' => 1000, 'sp' => 0],
+        ]], $this->worker())->assertOk();
+        $clipId = $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [[
+            'start_ms' => 0, 'end_ms' => 6000, 'viral_score' => 80, 'hook' => 'Penyelamatan',
+            'translated_words' => [['w' => 'Penyelamatan', 's' => 0, 'e' => 600], ['w' => 'hebat!', 's' => 600, 'e' => 1000]],
+            'translation_status' => 'done',
+        ]]], $this->worker())->assertOk()->json('clips.0.id');
+
+        $clip = $this->getJson("/api/clips/{$clipId}", $auth)->assertOk()
+            ->assertJsonPath('data.caption_language', 'id')->assertJsonPath('data.has_translation', true);
+        $this->assertSame(['Penyelamatan', 'hebat!'], array_column($clip->json('data.words'), 'w'));
+        $this->assertSame(['What', 'a', 'save!'], array_column($clip->json('data.transcript'), 'w'));
+        $this->assertSame(['Penyelamatan', 'hebat!'], array_column($this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('words'), 'w'));
+        $this->assertStringContainsString('Penyelamatan hebat!', $this->get("/api/clips/{$clipId}/srt", $auth)->getContent());
+
+        // edit kata terjemahan, lalu kembali ke bahasa asli → render ulang preview
+        $this->patchJson("/api/clips/{$clipId}", ['caption_overrides' => ['t1' => 'keren!']], $auth)->assertOk()
+            ->assertJsonPath('data.words.1.w', 'keren!');
+        $this->patchJson("/api/clips/{$clipId}", ['caption_language' => 'source'], $auth)->assertOk()
+            ->assertJsonPath('data.words.2.w', 'save!');
+        $this->assertContains(['render', $clipId, 'preview'], $this->dispatched);
+
+        // terjemah ulang on-demand: worker mengirim hasil baru, edit lama untuk terjemahan dibuang
+        $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertOk()->assertJsonPath('data.translation_status', 'pending');
+        $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertStatus(409);
+        $this->assertContains(['translate', $clipId], $this->dispatched);
+        $ctx = $this->getJson("/api/internal/clips/{$clipId}", $this->worker());
+        $this->assertSame(['What', 'a', 'save!'], array_column($ctx->json('source_words'), 'w'));
+        $this->assertSame('en', $ctx->json('language'));
+        $this->postJson("/api/internal/clips/{$clipId}/events", ['type' => 'translated', 'words' => [
+            ['w' => 'Penyelamatan', 's' => 0, 'e' => 500], ['w' => 'gemilang!', 's' => 500, 'e' => 1000],
+        ]], $this->worker())->assertOk();
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.caption_language', 'id')
+            ->assertJsonPath('data.translation_status', 'done')->assertJsonPath('data.words.1.w', 'gemilang!');
+
+        // gagal → status failed dengan pesan, caption tetap
+        $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertOk();
+        $this->postJson("/api/internal/clips/{$clipId}/events", ['type' => 'translation_failed', 'error' => 'Kredensial Claude belum ada.'], $this->worker())->assertOk();
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.translation_status', 'failed')
+            ->assertJsonPath('data.translation_error', 'Kredensial Claude belum ada.')->assertJsonPath('data.words.1.w', 'gemilang!');
     }
 
     public function test_uploaded_videos_have_no_source_credit(): void

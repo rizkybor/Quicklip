@@ -8,6 +8,7 @@ use App\Models\ProcessingJob;
 use App\Models\Transcript;
 use App\Services\CreditService;
 use App\Services\Media;
+use App\Services\Pipeline;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -99,6 +100,10 @@ class WorkerController
                             'source_credit' => $video->origin === 'youtube',
                             'channel_watermark' => $video->workspace->watermark_text && $video->workspace->watermark_default,
                             'quality' => $c['quality'] ?? [],
+                            'translated_words' => $c['translated_words'] ?? null,
+                            'caption_language' => ! empty($c['translated_words']) ? 'id' : 'source',
+                            'translation_status' => $c['translation_status'] ?? null,
+                            'translation_error' => isset($c['translation_error']) ? mb_substr($c['translation_error'], 0, 300) : null,
                             'status' => 'candidate',
                         ]);
                     }
@@ -135,6 +140,35 @@ class WorkerController
         return response()->json(['ok' => true]);
     }
 
+    private function translationEvent(Request $request, Clip $clip)
+    {
+        if ($request->input('type') === 'translation_failed') {
+            $clip->update(['translation_status' => 'failed', 'translation_error' => mb_substr((string) $request->input('error'), 0, 300)]);
+
+            return response()->json(['ok' => true]);
+        }
+        $d = $request->validate([
+            'words' => ['required', 'array', 'min:1'],
+            'words.*.w' => ['required', 'string', 'max:60'],
+            'words.*.s' => ['required', 'integer', 'min:0'],
+            'words.*.e' => ['required', 'integer', 'min:0'],
+        ]);
+        // Edit caption lama untuk terjemahan sebelumnya tidak berlaku lagi.
+        $overrides = collect($clip->caption_overrides ?? [])->reject(fn ($v, $k) => str_starts_with((string) $k, 't'))->all();
+        $clip->update([
+            'translated_words' => array_map(fn ($w) => ['w' => $w['w'], 's' => $w['s'], 'e' => $w['e']], $d['words']),
+            'caption_language' => 'id',
+            'caption_overrides' => $overrides,
+            'translation_status' => 'done',
+            'translation_error' => null,
+            'final_stale' => true,
+            'render_status' => 'queued',
+        ]);
+        app(Pipeline::class)->dispatchRender($clip, 'preview');
+
+        return response()->json(['ok' => true]);
+    }
+
     public function clipContext(Clip $clip)
     {
         $video = $clip->video()->with('transcript')->first();
@@ -143,6 +177,9 @@ class WorkerController
         return response()->json([
             'clip' => $clip->only(['id', 'rank', 'start_ms', 'end_ms', 'caption_template', 'caption_style', 'crop', 'final_key', 'preview_key']),
             'words' => $clip->setRelation('video', $video)->words(),
+            'source_words' => $clip->sourceWords(),
+            'language' => $video->transcript?->language,
+            'title' => $video->title,
             'video' => $video->only(['id', 'storage_key', 'proxy_key', 'width', 'height', 'duration_sec']) + ['dir' => $video->dir()],
             'render' => [
                 'watermark' => (bool) $ws->plan->feature('watermark'),
@@ -158,6 +195,9 @@ class WorkerController
 
     public function clipEvent(Request $request, Clip $clip)
     {
+        if (in_array($request->input('type'), ['translated', 'translation_failed'], true)) {
+            return $this->translationEvent($request, $clip);
+        }
         $d = $request->validate([
             'type' => ['required', 'in:rendering,rendered,failed'],
             'quality' => ['required', 'in:preview,final'],

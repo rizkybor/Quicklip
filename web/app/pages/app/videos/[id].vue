@@ -28,6 +28,19 @@ async function load() {
   if (busy) timer = setTimeout(load, 2000)
 }
 onMounted(load)
+
+const deleting = ref<string | null>(null)
+async function removeClip(c: any) {
+  if (!confirm(`Hapus clip “${c.hook}”? Tindakan ini tidak bisa dibatalkan.`)) return
+  deleting.value = c.id
+  try {
+    await api(`/clips/${c.id}`, { method: 'DELETE' })
+    clips.value = clips.value.filter(x => x.id !== c.id)
+    toast.success('Clip dihapus')
+  } catch (e: any) {
+    toast.error('Tidak bisa menghapus', e.message)
+  } finally { deleting.value = null }
+}
 onBeforeUnmount(() => clearTimeout(timer))
 </script>
 
@@ -59,7 +72,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       </div>
       <p v-if="tab === 'other'" class="hint -mt-2">Skor di bawah 40: biasanya butuh konteks atau hook-nya lemah. Tetap bisa diedit dan dipakai.</p>
       <div class="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-4">
-        <ClipCard v-for="c in (tab === 'best' ? best : other)" :key="c.id" :clip="c" />
+        <ClipCard v-for="c in (tab === 'best' ? best : other)" :key="c.id" :clip="c" :deleting="deleting === c.id" @delete="removeClip" />
       </div>
     </template>
 

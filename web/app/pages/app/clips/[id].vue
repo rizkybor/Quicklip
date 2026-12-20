@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2 } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -13,7 +13,8 @@ const draft = reactive<any>({})
 const saving = ref(false)
 const exporting = ref(false)
 const publishOpen = ref(false)
-const editing = ref<number | null>(null)
+const editing = ref<number | string | null>(null)
+const translating = ref(false)
 const editText = ref('')
 
 const video = ref<HTMLVideoElement>()
@@ -26,7 +27,7 @@ let raf = 0
 useHead(() => ({ title: `${clip.value?.title || 'Editor clip'} · Quicklip` }))
 
 // ───────── data ─────────
-const EDITABLE = ['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'crop', 'source_credit', 'channel_watermark', 'title', 'description', 'hashtags'] as const
+const EDITABLE = ['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'title', 'description', 'hashtags'] as const
 
 function resetDraft(c: any) {
   for (const k of EDITABLE) draft[k] = JSON.parse(JSON.stringify(c[k] ?? (k === 'caption_overrides' ? {} : null)))
@@ -47,7 +48,9 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); window.removeEventListener('k
 const words = computed<any[]>(() => clip.value?.transcript ?? [])
 const textOf = (w: any) => draft.caption_overrides?.[w.i] ?? w.w
 const inClip = (w: any) => w.s >= draft.start_ms && w.e <= draft.end_ms
-const clipWords = computed(() => words.value.filter(inClip).map(w => ({ ...w, w: textOf(w) })))
+const showTranslation = computed(() => draft.caption_language === 'id' && !!clip.value?.has_translation)
+const translation = computed<any[]>(() => clip.value?.translation ?? [])
+const clipWords = computed(() => (showTranslation.value ? translation.value : words.value).filter(inClip).map(w => ({ ...w, w: textOf(w) })))
 const ctxStart = computed(() => Math.max(0, Math.min(words.value[0]?.s ?? 0, draft.start_ms) - 500))
 const ctxEnd = computed(() => Math.max(words.value.at(-1)?.e ?? 0, draft.end_ms) + 500)
 const fitMode = computed(() => draft.crop?.mode === 'fit')
@@ -61,6 +64,7 @@ const dirty = computed(() => {
     || JSON.stringify(draft.caption_style) !== JSON.stringify(clip.value.caption_style)
     || JSON.stringify(draft.crop) !== JSON.stringify(clip.value.crop)
     || !!draft.source_credit !== !!clip.value.source_credit
+    || draft.caption_language !== clip.value.caption_language
     || !!draft.channel_watermark !== !!clip.value.channel_watermark
     || Object.keys(draft.caption_overrides).length > 0
     || (draft.title ?? '') !== (clip.value.title ?? '') || (draft.description ?? '') !== (clip.value.description ?? '')
@@ -77,7 +81,7 @@ async function save(silent = false) {
   try {
     const body: any = {
       start_ms: draft.start_ms, end_ms: draft.end_ms, caption_template: draft.caption_template,
-      caption_style: draft.caption_style, crop: draft.crop, source_credit: !!draft.source_credit, channel_watermark: !!draft.channel_watermark, title: draft.title || null,
+      caption_style: draft.caption_style, crop: draft.crop, source_credit: !!draft.source_credit, caption_language: draft.caption_language, channel_watermark: !!draft.channel_watermark, title: draft.title || null,
       description: draft.description || null, hashtags: parseTags(draft.hashtagsText),
     }
     if (Object.keys(draft.caption_overrides).length) body.caption_overrides = draft.caption_overrides
@@ -165,6 +169,24 @@ function commitEdit(w: any) {
   if (t && t !== w.w) draft.caption_overrides[w.i] = t
   else delete draft.caption_overrides[w.i]
   editing.value = null
+}
+
+// ───────── terjemahan caption ─────────
+async function translate() {
+  if (!(await save(true))) return
+  translating.value = true
+  try {
+    clip.value = (await api<any>(`/clips/${clip.value.id}/translate`, { method: 'POST' })).data
+    for (let i = 0; i < 90 && clip.value.translation_status === 'pending'; i++) {
+      await new Promise(r => setTimeout(r, 2000))
+      clip.value = (await api<any>(`/clips/${clip.value.id}`)).data
+    }
+    resetDraft(clip.value)
+    if (clip.value.translation_status === 'done') toast.success('Caption diterjemahkan', 'Klik dua kali kata terjemahan untuk mengoreksi. Preview dirender ulang.')
+    else if (clip.value.translation_status === 'failed') toast.error('Terjemahan gagal', clip.value.translation_error || 'Coba lagi sebentar lagi.')
+  } catch (e: any) {
+    toast.error('Tidak bisa menerjemahkan', e.message)
+  } finally { translating.value = false }
 }
 
 // ───────── export ─────────
@@ -312,6 +334,33 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
 
         <div class="p-4 flex flex-col gap-3 border-b border-line">
           <h2 class="eyebrow">Caption</h2>
+          <div class="field">
+            <span class="label">Bahasa caption</span>
+            <div v-if="clip.has_translation" class="grid grid-cols-2 gap-2">
+              <button v-for="l in [{ k: 'source', t: 'Asli' }, { k: 'id', t: 'Indonesia' }]" :key="l.k"
+                class="h-8 rounded-md border text-[13px] font-semibold"
+                :class="draft.caption_language === l.k ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
+                @click="draft.caption_language = l.k">{{ l.t }}</button>
+            </div>
+            <button class="btn btn-sm" :disabled="translating || clip.translation_status === 'pending'" @click="translate">
+              <Languages class="size-4" />
+              {{ translating || clip.translation_status === 'pending' ? 'Menerjemahkan…' : clip.has_translation ? 'Terjemahkan ulang' : 'Terjemahkan ke Indonesia' }}
+            </button>
+            <span v-if="clip.translation_status === 'failed' && !translating" class="text-xs text-danger">{{ clip.translation_error }}</span>
+          </div>
+          <div v-if="showTranslation" class="field">
+            <span class="label">Teks terjemahan</span>
+            <p class="text-[14px] leading-7 rounded-md border border-line p-2 max-h-40 overflow-y-auto">
+              <template v-for="w in translation.filter(inClip)" :key="w.i">
+                <input v-if="editing === w.i" v-model="editText" class="input !h-7 !w-28 !px-1.5 text-sm" autofocus
+                  @keydown.enter="commitEdit(w)" @keydown.esc="editing = null" @blur="commitEdit(w)">
+                <span v-else class="rounded px-px cursor-pointer hover:bg-soft"
+                  :class="nowMs >= w.s && nowMs <= w.e ? 'underline decoration-info decoration-2 underline-offset-4' : ''"
+                  title="Klik dua kali untuk mengoreksi" @click="seek(w.s)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
+              </template>
+            </p>
+            <span class="hint text-xs">Kalau durasi clip diubah, klik "Terjemahkan ulang" supaya bagian baru ikut diterjemahkan.</span>
+          </div>
           <div class="grid grid-cols-2 gap-2">
             <button v-for="[k, l] in templates" :key="k" class="h-9 rounded-md border text-[13px] font-semibold transition-colors"
               :class="draft.caption_template === k ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"

@@ -48,6 +48,7 @@ Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->
     Route::patch('/clips/{clip}', [ClipController::class, 'update'])->name('clips.update');
     Route::delete('/clips/{clip}', [ClipController::class, 'destroy']);
     Route::post('/clips/{clip}/render', [ClipController::class, 'render']);
+    Route::post('/clips/{clip}/translate', [ClipController::class, 'translate'])->middleware('throttle:30,60');
     Route::get('/clips/{clip}/download', [ClipController::class, 'download']);
     Route::get('/clips/{clip}/srt', [ClipController::class, 'srt']);
     Route::post('/clips/{clip}/publications', [PublicationController::class, 'store']);

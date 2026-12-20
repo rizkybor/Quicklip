@@ -40,6 +40,14 @@ class Pipeline
         ]);
     }
 
+    public function dispatchTranslate(Clip $clip): void
+    {
+        $this->publish([
+            'type' => 'translate_clip',
+            'clip_id' => $clip->id,
+        ]);
+    }
+
     private function publish(array $payload): void
     {
         $payload['at'] = now()->toIso8601String();

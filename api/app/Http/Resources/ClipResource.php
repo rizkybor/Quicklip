@@ -35,6 +35,10 @@ class ClipResource extends JsonResource
             'title_options' => $this->title_options,
             'caption_template' => $this->caption_template,
             'caption_style' => (object) $this->caption_style,
+            'caption_language' => $this->caption_language,
+            'has_translation' => ! empty($this->translated_words),
+            'translation_status' => $this->translation_status,
+            'translation_error' => $this->translation_error,
             'crop' => (object) $this->crop,
             'source_credit' => (bool) $this->source_credit,
             'channel_watermark' => (bool) $this->channel_watermark,
@@ -52,6 +56,7 @@ class ClipResource extends JsonResource
             'words' => $this->when($detail, fn () => $this->words()),
             // Konteks ±20 detik untuk memperluas trim di editor.
             'transcript' => $this->when($detail, fn () => $this->words(20000)),
+            'translation' => $this->when($detail, fn () => $this->translatedWords()),
             'video' => $this->when($detail, fn () => [
                 'id' => $this->video->id,
                 'title' => $this->video->title,

@@ -72,7 +72,8 @@ def _clip_job(job_id: str, ctx: dict) -> None:
     run_step(job_id, "ingest", _ingest, steps)
 
     # 2. transcribe
-    words_holder = {"words": (ctx.get("transcript") or {}).get("words")}
+    words_holder = {"words": (ctx.get("transcript") or {}).get("words"),
+                    "language": (ctx.get("transcript") or {}).get("language")}
 
     def _transcribe(rep):
         rep.progress(20)
@@ -83,6 +84,7 @@ def _clip_job(job_id: str, ctx: dict) -> None:
             raise JobFailed("Tidak ada ucapan yang terdeteksi di video ini.")
         api.job_event(job_id, "transcript", **t)
         words_holder["words"] = t["words"]
+        words_holder["language"] = t.get("language")
     run_step(job_id, "transcribe", _transcribe, steps)
     words = words_holder["words"] or api.job_context(job_id)["transcript"]["words"]
 
@@ -136,6 +138,7 @@ def _clip_job(job_id: str, ctx: dict) -> None:
                 "standalone_context": c.standalone, "quality": c.quality,
                 "crop": crop, **meta,
             })
+        _translate_visible(payload, words, words_holder.get("language"), settings, video.get("title"))
         res = api.job_event(job_id, "clips", clips=payload)
         clip_ids_holder["clips"] = res.get("clips", [])
     run_step(job_id, "refine", _refine, steps)
@@ -150,6 +153,33 @@ def _clip_job(job_id: str, ctx: dict) -> None:
         for i, c in enumerate(visible):
             _render(c["id"], "preview", lambda p, i=i: rep.progress((i + p) / max(1, len(visible)) * 100))
     run_step(job_id, "render_preview", _preview, steps)
+
+
+def _translate_visible(payload: list[dict], words: list[dict], language: str | None, settings: dict,
+                       title: str | None) -> None:
+    """Terjemahkan caption clip yang akan tampil (skor ≥ 40, maks max_clips) dalam satu panggilan.
+
+    Kandidat lain bisa diterjemahkan belakangan dari editor. Gagal → caption tetap bahasa asli.
+    """
+    if settings.get("translate_to") != "id" or (language or "").startswith("id"):
+        return
+    ranked = sorted(range(len(payload)), key=lambda i: -payload[i]["viral_score"])
+    visible = [i for i in ranked if payload[i]["viral_score"] >= 40][: int(settings.get("max_clips", 10))]
+    spans = [[w for w in words if w["s"] >= payload[i]["start_ms"] and w["e"] <= payload[i]["end_ms"]] for i in visible]
+    targets = [(i, ws) for i, ws in zip(visible, spans) if ws]
+    if not targets:
+        return
+    from .translate import translate_clips
+    try:
+        result = translate_clips([ws for _, ws in targets], language, title)
+    except LLMError as e:
+        log.warning("terjemahan caption dilewati: %s", e)
+        for i, _ in targets:
+            payload[i].update(translation_status="failed", translation_error=str(e))
+        return
+    for (i, _), tw in zip(targets, result):
+        if tw:
+            payload[i].update(translated_words=tw, translation_status="done")
 
 
 def handle_render(clip_id: str, quality: str) -> None:

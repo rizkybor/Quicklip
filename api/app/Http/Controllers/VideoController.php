@@ -69,6 +69,8 @@ class VideoController extends Controller
             'content_type' => ['nullable', 'in:talk,sports'],
             // Bahasa ucapan di video; auto = dideteksi Whisper dari 30 detik pertama.
             'language' => ['nullable', 'in:auto,id,en'],
+            // Terjemahkan caption ke bahasa ini bila ucapan di video berbahasa lain.
+            'translate_to' => ['nullable', 'in:id'],
         ]);
         $data['content_type'] ??= 'talk';
         $data['language'] ??= 'auto';

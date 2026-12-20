@@ -9,6 +9,7 @@ import redis
 
 from . import config
 from .pipeline import handle_clip_job, handle_render
+from .translate import handle_translate
 from .importer import handle_import
 
 log = logging.getLogger("quicklip.worker")
@@ -30,6 +31,9 @@ def dispatch(fields: dict) -> None:
     elif kind == "render_clip":
         log.info("render_clip %s (%s)", payload["clip_id"], payload["quality"])
         handle_render(payload["clip_id"], payload["quality"])
+    elif kind == "translate_clip":
+        log.info("translate_clip %s", payload["clip_id"])
+        handle_translate(payload["clip_id"])
     elif kind == "import_video":
         log.info("import_video %s", payload["video_id"])
         handle_import(payload["video_id"])

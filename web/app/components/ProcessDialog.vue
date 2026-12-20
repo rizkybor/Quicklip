@@ -12,6 +12,7 @@ const form = reactive({
   max_clips: 8, caption_template: 'bold_pop', prompt: '',
   content_type: FOOTBALL.test(props.video.title || '') ? 'sports' : 'talk',
   language: 'auto',
+  translate_to: 'id' as string | null,
 })
 const CONTENT_TYPES = [
   { value: 'talk', label: 'Obrolan / podcast', hint: 'Dipotong per kalimat utuh' },
@@ -68,7 +69,12 @@ async function start() {
           <option value="id">Bahasa Indonesia</option>
           <option value="en">Bahasa Inggris</option>
         </select>
-        <span class="hint text-xs">Caption mengikuti bahasa ucapan di video, tidak diterjemahkan.</span>
+      </label>
+      <label v-if="form.language !== 'id'" class="flex items-start gap-2 text-[13px] -mt-2">
+        <input type="checkbox" class="accent-[var(--accent)] size-4 mt-0.5" :checked="form.translate_to === 'id'"
+          @change="(e: any) => form.translate_to = e.target.checked ? 'id' : null">
+        <span>Terjemahkan caption ke Bahasa Indonesia bila videonya berbahasa lain
+          <span class="hint text-xs block">Untuk clip terbaik saja. Kandidat lain bisa diterjemahkan dari editor.</span></span>
       </label>
 
       <fieldset class="field">

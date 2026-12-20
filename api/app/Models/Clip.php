@@ -28,6 +28,7 @@ class Clip extends Model
             'title_options' => 'array',
             'caption_style' => 'array',
             'caption_overrides' => 'array',
+            'translated_words' => 'array',
             'crop' => 'array',
             'quality' => 'array',
             'standalone_context' => 'boolean',
@@ -66,8 +67,41 @@ class Clip extends Model
         };
     }
 
-    /** Kata transkrip di dalam rentang clip, dengan edit caption user diterapkan. */
+    /**
+     * Kata caption aktif di dalam rentang clip, dengan edit user diterapkan.
+     * Tanpa padding dan caption_language "id": kata terjemahan (indeks "t{n}"). Dengan padding
+     * (panel transkrip untuk trim) selalu transkrip asli.
+     */
     public function words(int $padMs = 0): array
+    {
+        if ($padMs === 0 && $this->showsTranslation()) {
+            return array_values(array_filter($this->translatedWords(),
+                fn ($w) => $w['s'] >= $this->start_ms && $w['e'] <= $this->end_ms));
+        }
+
+        return $this->sourceWords($padMs);
+    }
+
+    /** Semua kata terjemahan (indeks "t{n}") dengan edit user diterapkan. */
+    public function translatedWords(): array
+    {
+        $out = [];
+        foreach ($this->translated_words ?? [] as $n => $w) {
+            $w['i'] = "t{$n}";
+            $w['w'] = $this->caption_overrides["t{$n}"] ?? $w['w'];
+            $out[] = $w;
+        }
+
+        return $out;
+    }
+
+    public function showsTranslation(): bool
+    {
+        return $this->caption_language === 'id' && ! empty($this->translated_words);
+    }
+
+    /** Kata transkrip asli di dalam rentang clip (+ padding), dengan edit caption user diterapkan. */
+    public function sourceWords(int $padMs = 0): array
     {
         $words = $this->video->transcript?->words ?? [];
         $from = $this->start_ms - $padMs;

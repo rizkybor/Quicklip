@@ -116,17 +116,17 @@ def build_request(sentences, lo_ms: int, hi_ms: int, want: int, prompt: str | No
     return "\n\n".join(parts)
 
 
-def _ask(system: str, user: str, schema: dict) -> dict:
+def _ask(system: str, user: str, schema: dict, effort: str | None = None, max_tokens: int = 16000) -> dict:
     """Satu panggilan Claude dengan output JSON berskema ketat. Error permanen → LLMError."""
     client = anthropic.Anthropic(timeout=config.CLAUDE_TIMEOUT, max_retries=3)
     try:
         resp = client.beta.messages.create(
             model=config.CLAUDE_MODEL,
-            max_tokens=16000,
+            max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": user}],
             thinking={"type": "adaptive"},
-            output_config={"effort": config.CLAUDE_EFFORT, "format": {"type": "json_schema", "schema": schema}},
+            output_config={"effort": effort or config.CLAUDE_EFFORT, "format": {"type": "json_schema", "schema": schema}},
             # Jika classifier keamanan menolak, API mengulang di model cadangan dalam panggilan yang sama.
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
@@ -135,6 +135,10 @@ def _ask(system: str, user: str, schema: dict) -> dict:
         raise LLMError("Kredensial Claude tidak valid. Jalankan `ant auth login` atau isi ANTHROPIC_API_KEY di worker/.env.") from e
     except anthropic.BadRequestError as e:
         raise LLMError(f"Permintaan ke Claude ditolak: {e.message}") from e
+    except TypeError as e:  # SDK tidak menemukan kredensial sama sekali
+        if "auth" not in str(e).lower() and "api_key" not in str(e).lower():
+            raise
+        raise LLMError("Kredensial Claude belum ada. Jalankan `ant auth login` atau isi ANTHROPIC_API_KEY di worker/.env.") from e
     # RateLimit / 5xx / koneksi sudah diulang SDK; kalau tetap gagal, run_step yang mengulang step.
 
     log.info("claude %s: in=%s out=%s stop=%s req=%s", resp.model, resp.usage.input_tokens,
@@ -242,3 +246,47 @@ def review_sports(cands, video_title: str | None, vocabulary: list[str] | None, 
             r["viral_score"] = max(0, min(100, int(r["viral_score"])))
             out[i] = r
     return out
+
+
+# ---------------------------------------------------------------- terjemahan caption
+
+TRANSLATE_SYSTEM = """Kamu menerjemahkan caption video pendek (YouTube Shorts) ke Bahasa Indonesia.
+
+- Pakai Bahasa Indonesia lisan yang natural, seperti caption kreator lokal, bukan terjemahan kaku kata per kata.
+- Satu baris masuk = satu baris keluar dengan id yang sama. Jangan menggabung atau memecah baris.
+- Panjang terjemahan sebanding dengan aslinya; caption dibaca cepat.
+- Nama orang, klub, kompetisi, merek, dan istilah yang umum dipakai apa adanya (mis. "corner", "offside") boleh dibiarkan.
+- Jangan menambah emoji, tanda seru, atau informasi yang tidak ada di teks asli.
+- Baris yang sudah berbahasa Indonesia atau hanya berisi seruan/nama: salin apa adanya."""
+
+TRANSLATE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "lines": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "text": {"type": "string"}},
+                "required": ["id", "text"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["lines"],
+    "additionalProperties": False,
+}
+
+
+def translate_lines(lines: list[tuple[str, str]], source_language: str | None, context: str | None = None) -> dict[str, str]:
+    """[(id, teks)] → {id: terjemahan}. Satu panggilan untuk semua clip; effort rendah karena tugasnya ringan."""
+    if not lines:
+        return {}
+    head = f"Bahasa asli: {source_language or 'tidak diketahui'}."
+    if context:
+        head += f" Judul video: {context[:200]}"
+    body = "\n".join(f"{i}|{t}" for i, t in lines)
+    out_budget = min(16000, 2000 + sum(len(t) for _, t in lines))  # ±1 token/char sudah longgar
+    data = _ask(TRANSLATE_SYSTEM, f"{head}\n\nFormat: id|teks\n{body}", TRANSLATE_SCHEMA,
+                effort=config.CLAUDE_TRANSLATE_EFFORT, max_tokens=out_budget)
+    wanted = {i for i, _ in lines}
+    return {str(x["id"]): x["text"].strip() for x in data.get("lines", []) if str(x["id"]) in wanted and x["text"].strip()}
