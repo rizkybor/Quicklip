@@ -499,7 +499,7 @@ const device = ref<Device>('mobile') // default: paling mirip tampilan Shorts
 // Panel kiri (transkrip) & kanan (pengaturan) bisa disembunyikan; diingat di browser.
 const showLeft = ref(true)
 const showRight = ref(true)
-const gridCols = computed(() => ({ gridTemplateColumns: `${showLeft.value ? '360px ' : ''}minmax(0,1fr)${showRight.value ? ' 320px' : ''}` }))
+const gridCols = computed(() => ({ gridTemplateColumns: `${showLeft.value ? '300px ' : ''}minmax(0,1fr)${showRight.value ? ' 320px' : ''}` }))
 function togglePanel(side: 'left' | 'right') {
   const r = side === 'left' ? showLeft : showRight
   r.value = !r.value
