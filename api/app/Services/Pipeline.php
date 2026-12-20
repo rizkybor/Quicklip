@@ -48,6 +48,25 @@ class Pipeline
         ]);
     }
 
+    /** Transkripsi (+ terjemahan) rekaman dubbing yang diunggah kreator. */
+    public function dispatchDub(Clip $clip): void
+    {
+        $this->publish([
+            'type' => 'dub_clip',
+            'clip_id' => $clip->id,
+        ]);
+    }
+
+    /** Analisis niche video + referensi judul per clip. $mode: ai | local. */
+    public function dispatchNiche(SourceVideo $video, string $mode): void
+    {
+        $this->publish([
+            'type' => 'niche_video',
+            'video_id' => $video->id,
+            'mode' => $mode,
+        ]);
+    }
+
     private function publish(array $payload): void
     {
         $payload['at'] = now()->toIso8601String();

@@ -18,7 +18,7 @@ class Workspace extends Model
 
     protected function casts(): array
     {
-        return ['custom_vocabulary' => 'array', 'credit_balance' => 'integer', 'watermark_default' => 'boolean', 'watermark_style' => 'array'];
+        return ['custom_vocabulary' => 'array', 'credit_balance' => 'integer', 'watermark_default' => 'boolean', 'watermark_style' => 'array', 'description_templates' => 'array'];
     }
 
     public function owner(): BelongsTo

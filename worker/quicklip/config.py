@@ -45,6 +45,7 @@ CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
 # medium = keseimbangan kualitas & token untuk memilih momen; naikkan ke high bila hasil kurang tajam.
 CLAUDE_EFFORT = os.environ.get("CLAUDE_EFFORT", "medium")  # low | medium | high | xhigh | max
 CLAUDE_TRANSLATE_EFFORT = os.environ.get("CLAUDE_TRANSLATE_EFFORT", "low")  # terjemahan caption: tugas ringan
+CLAUDE_NICHE_EFFORT = os.environ.get("CLAUDE_NICHE_EFFORT", "low")  # analisis niche + referensi judul
 CLAUDE_TIMEOUT = float(os.environ.get("CLAUDE_TIMEOUT", "600"))
 
 # Import YouTube (yt-dlp). YouTube butuh runtime JavaScript untuk memecahkan tantangan unduhan.

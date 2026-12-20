@@ -79,7 +79,10 @@ async function submit(acknowledge = false) {
           </select></label>
         <label class="field"><span class="label">Judul</span><input v-model="form.title" class="input" maxlength="100" required>
           <span class="hint text-xs text-right mono">{{ form.title.length }}/100</span></label>
-        <label class="field"><span class="label">Deskripsi</span><textarea v-model="form.description" class="input" rows="4" /></label>
+        <TitleReferences :clip="clip" v-model="form.title" :tags="form.tags" @tag="t => form.tags = `${form.tags} ${t}`.trim()" />
+        <label class="field"><span class="label">Deskripsi</span><textarea v-model="form.description" class="input" rows="6" /></label>
+        <DescriptionTemplatePicker :vars="templateVars(clip, form.title, form.tags)" :current="form.description" :credit="clip.template_vars?.sumber"
+          @apply="t => form.description = t" />
         <label class="field"><span class="label">Hashtag</span><input v-model="form.tags" class="input"></label>
         <label class="field"><span class="label">Visibilitas</span>
           <select v-model="form.privacy" class="input">

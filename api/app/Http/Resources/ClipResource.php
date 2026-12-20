@@ -3,18 +3,19 @@
 namespace App\Http\Resources;
 
 use App\Models\Clip;
+use App\Services\DescriptionTemplates;
 use App\Services\Media;
 use App\Services\SlopGuard;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\Clip */
+/** @mixin Clip */
 class ClipResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
         $guard = app(SlopGuard::class);
-        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store');
+        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store', 'clips.merge', 'clips.dub', 'clips.dub.destroy');
 
         return [
             'id' => $this->id,
@@ -23,6 +24,8 @@ class ClipResource extends JsonResource
             'start_ms' => $this->start_ms,
             'end_ms' => $this->end_ms,
             'duration_ms' => $this->durationMs(),
+            'segments' => $this->segmentList(),
+            'merged' => $this->isMerged(),
             'viral_score' => $this->viral_score,
             'score_label' => $this->scoreLabel(),
             'manual' => (bool) $this->manual,
@@ -32,6 +35,7 @@ class ClipResource extends JsonResource
             'standalone_context' => $this->standalone_context,
             'title' => $this->title,
             'description' => $this->description,
+            'summary' => $this->summary,
             'hashtags' => $this->hashtags,
             'title_options' => $this->title_options,
             'caption_template' => $this->caption_template,
@@ -42,6 +46,18 @@ class ClipResource extends JsonResource
             'source_volume' => $this->source_volume,
             'music_offset_ms' => $this->music_offset_ms,
             'has_translation' => ! empty($this->translated_words),
+            'dub' => [
+                'enabled' => (bool) $this->dub_enabled,
+                'status' => $this->dub_status,
+                'error' => $this->dub_error,
+                'name' => $this->dub_name,
+                'duration_ms' => $this->dub_duration_ms,
+                'offset_ms' => $this->dub_offset_ms,
+                'source_volume' => $this->dub_source_volume,
+                'language' => $this->dub_language,
+                'translated' => ! empty($this->dub_translated_words),
+                'url' => Media::url($this->dub_key, 120),
+            ],
             'translation_status' => $this->translation_status,
             'translation_error' => $this->translation_error,
             'crop' => (object) $this->crop,
@@ -62,6 +78,18 @@ class ClipResource extends JsonResource
             // Konteks ±20 detik untuk memperluas trim di editor.
             'transcript' => $this->when($detail, fn () => $this->words(20000)),
             'translation' => $this->when($detail, fn () => $this->translatedWords()),
+            'dub_captions' => $this->when($detail, fn () => $this->hasDub() ? $this->dubCaptionWords() : []),
+            'dub_original' => $this->when($detail, fn () => $this->dub_translated_words ? implode(' ', array_column($this->dub_words ?? [], 'w')) : null),
+            'niche' => $this->when($detail, fn () => $this->video->niche ? [
+                'niche' => $this->video->niche['niche'] ?? null,
+                'sub_niche' => $this->video->niche['sub_niche'] ?? null,
+                'formulas' => $this->video->niche['title_formulas'] ?? [],
+                'hashtags' => $this->video->niche['hashtags'] ?? [],
+                'source' => $this->video->niche['source'] ?? null,
+            ] : null),
+            'niche_status' => $this->when($detail, fn () => $this->video->niche_status),
+            'title_references' => $this->when($detail, fn () => $this->video->niche['clip_titles'][$this->id] ?? []),
+            'template_vars' => $this->when($detail, fn () => app(DescriptionTemplates::class)->variablesFor($this->resource)),
             'video' => $this->when($detail, fn () => [
                 'id' => $this->video->id,
                 'title' => $this->video->title,

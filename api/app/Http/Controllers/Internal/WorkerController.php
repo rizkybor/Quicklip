@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Internal;
 use App\Models\Clip;
 use App\Models\JobStep;
 use App\Models\ProcessingJob;
+use App\Models\SourceVideo;
 use App\Models\Transcript;
 use App\Services\CreditService;
 use App\Services\Media;
@@ -86,13 +87,14 @@ class WorkerController
                             'processing_job_id' => $job->id,
                             'rank' => $i + 1 + (int) $video->clips()->where('manual', true)->max('rank'),
                             'start_ms' => $c['start_ms'],
-                            'end_ms' => $c['end_ms'],
+                            'end_ms' => min($c['end_ms'], $c['start_ms'] + Clip::MAX_MS),
                             'viral_score' => $c['viral_score'],
                             'hook' => $c['hook'],
                             'reason' => $c['reason'] ?? null,
                             'standalone_context' => $c['standalone_context'] ?? true,
                             'title' => $c['title'] ?? null,
                             'description' => $video->withCredit($c['description'] ?? null),
+                            'summary' => $c['description'] ?? null,
                             'hashtags' => $c['hashtags'] ?? [],
                             'title_options' => $c['title_options'] ?? [],
                             'caption_template' => $job->settings['caption_template'] ?? 'bold_pop',
@@ -170,13 +172,50 @@ class WorkerController
         return response()->json(['ok' => true]);
     }
 
+    private function dubEvent(Request $request, Clip $clip)
+    {
+        if ($request->input('type') === 'dub_failed') {
+            $clip->update(['dub_status' => 'failed', 'dub_error' => mb_substr((string) $request->input('error'), 0, 300)]);
+
+            return response()->json(['ok' => true]);
+        }
+        $d = $request->validate([
+            'language' => ['required', 'string', 'max:8'],
+            'words' => ['required', 'array', 'min:1'],
+            'words.*.w' => ['required', 'string', 'max:60'],
+            'words.*.s' => ['required', 'integer', 'min:0'],
+            'words.*.e' => ['required', 'integer', 'min:0'],
+            'words.*.c' => ['nullable', 'numeric', 'between:0,1'],
+            'warning' => ['nullable', 'string', 'max:300'],
+            'translated_words' => ['nullable', 'array'],
+            'translated_words.*.w' => ['required', 'string', 'max:60'],
+            'translated_words.*.s' => ['required', 'integer', 'min:0'],
+            'translated_words.*.e' => ['required', 'integer', 'min:0'],
+        ]);
+        $clean = fn (?array $ws) => $ws ? array_map(fn ($w) => ['w' => $w['w'], 's' => $w['s'], 'e' => $w['e'], 'c' => $w['c'] ?? 1], $ws) : null;
+        $clip->update([
+            'dub_words' => $clean($d['words']),
+            'dub_translated_words' => $clean($d['translated_words'] ?? null),
+            'dub_language' => $d['language'],
+            'dub_status' => 'done',
+            'dub_error' => $d['warning'] ?? null, // mis. terjemahan gagal: caption memakai bahasa rekaman
+            'dub_enabled' => true,
+            'caption_language' => 'dub',
+            'final_stale' => true,
+            'render_status' => 'queued',
+        ]);
+        app(Pipeline::class)->dispatchRender($clip, 'preview');
+
+        return response()->json(['ok' => true]);
+    }
+
     public function clipContext(Clip $clip)
     {
         $video = $clip->video()->with('transcript')->first();
         $ws = $clip->workspace()->with(['plan', 'brandKit'])->first();
 
         return response()->json([
-            'clip' => $clip->only(['id', 'rank', 'start_ms', 'end_ms', 'caption_template', 'caption_style', 'crop', 'final_key', 'preview_key']),
+            'clip' => $clip->only(['id', 'rank', 'start_ms', 'end_ms', 'caption_template', 'caption_style', 'crop', 'final_key', 'preview_key']) + ['segments' => $clip->segmentList()],
             'words' => $clip->setRelation('video', $video)->words(),
             'source_words' => $clip->sourceWords(),
             'language' => $video->transcript?->language,
@@ -195,15 +234,108 @@ class WorkerController
                     'offset_ms' => $clip->music_offset_ms % max(1000, $track->duration_sec * 1000),
                 ] : null,
                 'source_volume' => $clip->source_volume,
+                'dub' => $clip->dub_enabled && $clip->hasDub() ? [
+                    'key' => $clip->dub_key,
+                    'offset_ms' => $clip->dub_offset_ms,
+                    'source_volume' => $clip->dub_source_volume,
+                ] : null,
             ],
+            // Untuk job transkripsi dubbing.
+            'dub_job' => $clip->dub_key ? [
+                'key' => $clip->dub_key,
+                'language' => $clip->dub_language,
+                // Ejaan nama (pemain, merek) dari kosakata workspace + kata kunci niche video.
+                'vocabulary' => array_values(array_unique(array_merge($ws->custom_vocabulary ?? [], $video->niche['keywords'] ?? []))),
+            ] : null,
             'media_root' => Media::path(''),
         ]);
+    }
+
+    /**
+     * Konteks hemat token untuk analisis niche: judul, cuplikan transkrip yang tersebar,
+     * dan maksimal 8 clip teratas.
+     */
+    public function nicheContext(SourceVideo $video)
+    {
+        $words = $video->transcript?->words ?? [];
+        $sample = [];
+        $windows = 6;
+        $span = 40;
+        if (count($words) > 0) {
+            $step = max(1, intdiv(count($words), $windows));
+            for ($i = 0; $i < $windows && $i * $step < count($words); $i++) {
+                $sample[] = collect(array_slice($words, $i * $step, $span))->pluck('w')->implode(' ');
+            }
+        }
+        $clips = $video->clips()->with('video.transcript')
+            ->orderByDesc('manual')->orderByDesc('viral_score')->limit(8)->get()
+            ->map(fn (Clip $c) => [
+                'id' => $c->id,
+                'hook' => $c->hook,
+                'title' => $c->title,
+                'summary' => $c->summary,
+                'hashtags' => $c->hashtags ?? [],
+                'text' => mb_substr(collect($c->sourceWords())->pluck('w')->implode(' '), 0, 300),
+            ]);
+
+        return response()->json([
+            'video' => $video->only(['id', 'title', 'source_channel_title', 'origin']),
+            'language' => $video->transcript?->language,
+            'content_type' => $video->latestJob?->settings['content_type'] ?? null,
+            'vocabulary' => $video->workspace->custom_vocabulary ?? [],
+            'transcript_sample' => mb_substr(implode(' … ', $sample), 0, 1600),
+            'clips' => $clips,
+        ]);
+    }
+
+    public function nicheEvent(Request $request, SourceVideo $video)
+    {
+        if ($request->input('type') === 'niche_failed') {
+            $video->update(['niche_status' => 'failed', 'niche_error' => mb_substr((string) $request->input('error'), 0, 300)]);
+
+            return response()->json(['ok' => true]);
+        }
+        $d = $request->validate([
+            'type' => ['required', 'in:niche_done'],
+            'mode' => ['required', 'in:ai,local'],
+            'niche' => ['required', 'array'],
+            'niche.niche' => ['required', 'string', 'max:80'],
+            'niche.sub_niche' => ['nullable', 'string', 'max:120'],
+            'niche.audience' => ['nullable', 'string', 'max:300'],
+            'niche.why' => ['nullable', 'string', 'max:500'],
+            'niche.keywords' => ['array', 'max:12'],
+            'niche.keywords.*' => ['string', 'max:60'],
+            'niche.hashtags' => ['array', 'max:8'],
+            'niche.hashtags.*' => ['string', 'max:40'],
+            'niche.title_formulas' => ['array', 'max:6'],
+            'niche.title_formulas.*.pattern' => ['required', 'string', 'max:120'],
+            'niche.title_formulas.*.example' => ['required', 'string', 'max:100'],
+            'clip_titles' => ['array'],
+            'clip_titles.*' => ['array', 'max:5'],
+            'clip_titles.*.*.style' => ['required', 'string', 'max:30'],
+            'clip_titles.*.*.title' => ['required', 'string', 'max:100'],
+        ]);
+        $ids = $video->clips()->pluck('id')->all();
+        $video->update([
+            'niche' => $d['niche'] + [
+                'clip_titles' => array_intersect_key($d['clip_titles'] ?? [], array_flip($ids)),
+                'source' => $d['mode'],
+                'generated_at' => now()->toIso8601String(),
+            ],
+            'niche_status' => 'done',
+            'niche_error' => null,
+        ]);
+
+        return response()->json(['ok' => true]);
     }
 
     public function clipEvent(Request $request, Clip $clip)
     {
         if (in_array($request->input('type'), ['translated', 'translation_failed'], true)) {
             return $this->translationEvent($request, $clip);
+        }
+        if (in_array($request->input('type'), ['dub_transcribed', 'dub_failed'], true)) {
+            return $this->dubEvent($request, $clip);
         }
         $d = $request->validate([
             'type' => ['required', 'in:rendering,rendered,failed'],

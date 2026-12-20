@@ -51,6 +51,14 @@ def import_event(video_id: str, type_: str, **data) -> dict:
     return _req("POST", f"/imports/{video_id}/events", json={"type": type_, **data})
 
 
+def niche_context(video_id: str) -> dict:
+    return _req("GET", f"/videos/{video_id}/niche")
+
+
+def niche_event(video_id: str, type_: str, **data) -> dict:
+    return _req("POST", f"/videos/{video_id}/niche", json={"type": type_, **data})
+
+
 class StepReporter:
     """Kirim progress tahap ke Laravel, dibatasi supaya tidak membanjiri API."""
 

@@ -20,6 +20,9 @@ return [
     // Pustaka backsound per workspace.
     'music' => ['max_kb' => 15 * 1024, 'max_tracks' => 50],
 
+    // Dubbing manual: rekaman suara kreator per clip.
+    'dub' => ['max_kb' => 50 * 1024, 'extensions' => ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'webm', 'mp4']],
+
     // Retensi video sumber (PRD NFR Privasi data), dalam hari.
     'retention_days' => ['free' => 7, 'paid' => 30],
 
@@ -41,4 +44,43 @@ return [
         'revolusioner', 'kamu harus tahu', 'viral banget', 'auto viral', 'ke level berikutnya',
         "you won't believe", 'mind blowing', 'mind-blowing',
     ], explode('|', (string) env('QUICKLIP_BANNED_PHRASES', ''))))),
+
+    /*
+     * Template deskripsi bawaan. Variabel {nama} diisi dari data clip; baris yang variabelnya
+     * kosong dibuang. Kredit sumber video asli selalu ditambahkan sistem bila belum ada.
+     */
+    'description_templates' => [
+        [
+            'id' => 'ringkas',
+            'name' => 'Ringkas & rapi',
+            'hint' => 'Judul, satu ringkasan, hashtag. Cocok untuk semua niche.',
+            'body' => "{judul}\n\n{ringkasan}\n\n{hashtag}",
+        ],
+        [
+            'id' => 'seo',
+            'name' => 'SEO lengkap',
+            'hint' => 'Kata kunci niche di kalimat pertama agar mudah ditemukan lewat pencarian.',
+            'body' => "{judul}: {ringkasan}\n\nDi Short ini: {hook}\n\nTopik: {kata_kunci}\n\nSubscribe {channel} untuk potongan {niche} lainnya.\n\n{hashtag}",
+        ],
+        [
+            'id' => 'cerita',
+            'name' => 'Storytelling',
+            'hint' => 'Dibuka dengan kalimat pembuka clip, lalu ajakan berdiskusi.',
+            'body' => "“{hook}”\n\n{ringkasan}\n\nMenurutmu bagaimana? Tulis pendapatmu di kolom komentar.\n\n{hashtag}",
+        ],
+        [
+            'id' => 'highlight',
+            'name' => 'Highlight olahraga',
+            'hint' => 'Untuk gol, penyelamatan, dan momen pertandingan.',
+            'body' => "{judul}\n\n{ringkasan}\n\nHighlight {niche} pilihan. Ikuti {channel} untuk momen terbaik pertandingan berikutnya.\n\n{hashtag}",
+        ],
+        [
+            'id' => 'edukasi',
+            'name' => 'Edukasi & podcast',
+            'hint' => 'Poin utama + ajakan menonton video lengkapnya.',
+            'body' => "{judul}\n\nPoin utama:\n• {ringkasan}\n\nTopik: {kata_kunci}\nVersi lengkapnya ada di video asli (tautan di bawah).\n\n{hashtag}",
+        ],
+    ],
+
+    'description_template_limit' => 10,
 ];

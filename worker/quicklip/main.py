@@ -11,6 +11,8 @@ from . import config
 from .pipeline import handle_clip_job, handle_render
 from .translate import handle_translate
 from .importer import handle_import
+from .niche import handle_niche
+from .dub import handle_dub
 
 log = logging.getLogger("quicklip.worker")
 _stop = False
@@ -34,6 +36,12 @@ def dispatch(fields: dict) -> None:
     elif kind == "translate_clip":
         log.info("translate_clip %s", payload["clip_id"])
         handle_translate(payload["clip_id"])
+    elif kind == "dub_clip":
+        log.info("dub_clip %s", payload["clip_id"])
+        handle_dub(payload["clip_id"])
+    elif kind == "niche_video":
+        log.info("niche_video %s (%s)", payload["video_id"], payload.get("mode"))
+        handle_niche(payload["video_id"], payload.get("mode", "local"))
     elif kind == "import_video":
         log.info("import_video %s", payload["video_id"])
         handle_import(payload["video_id"])

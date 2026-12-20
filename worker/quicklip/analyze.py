@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from . import config
 from .slop import title_issues
 
-TARGETS = {"15-30": (15_000, 30_000), "30-60": (30_000, 60_000), "60-90": (60_000, 90_000)}
+TARGETS = {"15-30": (15_000, 30_000), "30-60": (30_000, 60_000), "60-90": (60_000, 90_000), "90-180": (90_000, 180_000)}
+MAX_CLIP_MS = 180_000  # batas keras setiap clip: 3 menit
 CONNECTIVES = {"jadi", "nah", "terus", "karena", "dan", "itu", "tapi", "makanya", "iya", "oke", "hmm", "setelah"}
 CONTRAST = {"salah", "padahal", "jangan", "bukan", "jujur", "gagal", "jarang", "takut", "panik", "alarm"}
 TOPICS = {

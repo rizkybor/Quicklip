@@ -32,6 +32,20 @@ class VideoController extends Controller
         return new VideoResource($video->load('latestJob.steps')->loadCount('clips'));
     }
 
+    /** Cari niche video dan referensi judul per clip (dikerjakan worker). */
+    public function niche(Request $request, SourceVideo $video, Pipeline $pipeline)
+    {
+        $this->ensureOwned($video);
+        $data = $request->validate(['mode' => ['required', 'in:ai,local']]);
+        abort_unless($video->status === 'ready', 409, 'Video belum selesai diproses.');
+        abort_if($video->niche_status === 'pending', 409, 'Analisis niche sedang berjalan.');
+
+        $video->update(['niche_status' => 'pending', 'niche_error' => null]);
+        $pipeline->dispatchNiche($video, $data['mode']);
+
+        return new VideoResource($video->load('latestJob.steps')->loadCount('clips'));
+    }
+
     public function update(Request $request, SourceVideo $video)
     {
         $this->ensureOwned($video);
@@ -67,7 +81,7 @@ class VideoController extends Controller
         $data = $request->validate([
             'analysis' => ['nullable', 'in:ai,local,manual'],
             'transcribe' => ['nullable', 'boolean'],
-            'duration' => ['required_unless:analysis,manual', 'in:15-30,30-60,60-90'],
+            'duration' => ['required_unless:analysis,manual', 'in:15-30,30-60,60-90,90-180'],
             'max_clips' => ['required_unless:analysis,manual', 'integer', 'min:1', 'max:20'],
             'prompt' => ['nullable', 'string', 'max:300'],
             'caption_template' => ['nullable', 'in:bold_pop,clean,karaoke,highlight,minimal'],
