@@ -110,6 +110,7 @@ async function submit(acknowledge = false) {
           <ul class="list-disc pl-5 text-[13px] leading-5"><li v-for="i in issues" :key="i.code + i.message">{{ i.message }}</li></ul>
           <button type="button" class="btn btn-sm self-start" :disabled="busy" @click="submit(true)">Tetap publish</button>
         </div>
+        <AttributionNotice v-if="clip.source" :off="!clip.source_credit" />
         <p v-if="error" class="hint hint-error" role="alert">{{ error }}</p>
 
         <div class="mt-auto pt-2 flex justify-end gap-2">

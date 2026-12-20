@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Http\Resources\VideoResource;
 use App\Models\SourceVideo;
 use App\Services\Pipeline;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -22,7 +24,7 @@ class ImportController extends Controller
             'rights_confirmed' => ['sometimes', 'boolean'],
         ]);
 
-        $source = self::parseSource($data['url']);
+        $source = self::parseSource(self::expandShortLink($data['url']));
         if (isset($source['error'])) {
             abort(422, $source['error']);
         }
@@ -64,6 +66,28 @@ class ImportController extends Controller
         }
 
         return self::vidioSource($url);
+    }
+
+    /**
+     * Link pendek "Bagikan" Vidio (vid.id/xxxx) dibuka satu langkah. Hanya host vid.id yang dihubungi,
+     * redirect tidak diikuti lebih jauh, dan hasilnya tetap harus link vidio.com.
+     */
+    public static function expandShortLink(string $url): string
+    {
+        $url = trim($url);
+        if (! preg_match('#^(?:https?://)?(?:www\.)?vid\.id/([A-Za-z0-9_-]{1,32})/?(?:[?\#].*)?$#i', $url, $m)) {
+            return $url;
+        }
+        try {
+            $res = Http::timeout(10)->withoutRedirecting()->withUserAgent('Mozilla/5.0 (Quicklip)')->head("https://vid.id/{$m[1]}");
+        } catch (ConnectionException) {
+            abort(422, 'Link pendek Vidio tidak bisa dibuka. Coba tempel link lengkap vidio.com/watch/….');
+        }
+        $target = (string) $res->header('Location');
+        abort_unless($res->redirect() && preg_match('#^https://(?:www\.|m\.)?vidio\.com/#i', $target), 422,
+            'Link pendek ini tidak mengarah ke video Vidio.');
+
+        return $target;
     }
 
     /**
