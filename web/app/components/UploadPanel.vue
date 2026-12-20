@@ -55,7 +55,7 @@ const link = ref('')
 const importing = ref(false)
 const rights = ref(false)
 const YT = /^(https?:\/\/)?((www|m|music)\.)?(youtube\.com\/(watch\?|shorts\/|live\/)|youtu\.be\/)/i
-const VIDIO = /^(https?:\/\/)?((www|m)\.)?vidio\.com\//i
+const VIDIO = /(^|[\s"'=])(https?:\/\/)?((www|m)\.)?vidio\.com\//i
 const isVidio = computed(() => VIDIO.test(link.value.trim()))
 // Premier & live Vidio dilindungi: langsung beri tahu tanpa perlu mengirim.
 const vidioBlocked = computed(() => isVidio.value && /vidio\.com\/(premier|live)\//i.test(link.value)
