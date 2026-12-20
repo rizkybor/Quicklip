@@ -26,7 +26,7 @@ class ImportController extends Controller
         if (isset($source['error'])) {
             abort(422, $source['error']);
         }
-        abort_unless($source, 422, 'Link tidak dikenali. Tempel link video YouTube (youtube.com/watch?v=…) atau Vidio (vidio.com/watch/…).');
+        abort_unless($source !== null, 422, 'Link tidak dikenali. Tempel link video YouTube (youtube.com/watch?v=…) atau Vidio (vidio.com/watch/…).');
         if ($source['origin'] === 'vidio' && ! ($data['rights_confirmed'] ?? false)) {
             throw ValidationException::withMessages(['rights_confirmed' => 'Centang konfirmasi bahwa Anda punya hak memakai video Vidio ini.']);
         }
@@ -74,6 +74,10 @@ class ImportController extends Controller
     public static function vidioSource(string $url): ?array
     {
         $url = trim($url);
+        // Kode embed <iframe src="…"> atau link yang tersalin bersama atribut HTML: ambil URL Vidio-nya saja.
+        if (preg_match('#(?:https?://)?(?:www\.|m\.)?vidio\.com/[^\s"\'<>]+#i', $url, $found)) {
+            $url = $found[0];
+        }
         $parts = parse_url(preg_match('#^https?://#i', $url) ? $url : "https://{$url}");
         $host = strtolower($parts['host'] ?? '');
         if (! in_array($host, ['vidio.com', 'www.vidio.com', 'm.vidio.com'], true)) {
@@ -85,11 +89,12 @@ class ImportController extends Controller
                 ? 'Siaran live Vidio tidak bisa diimpor.'
                 : 'Video ini dilindungi oleh Vidio (Premier) dan tidak bisa diimpor.'];
         }
-        if (! preg_match('#^/(?:watch|embed)/(\d{1,12})-([a-z0-9-]{1,200})/?$#i', $path, $m)) {
+        if (! preg_match('#^/(?:watch|embed)/(\d{1,12})(?:-([a-z0-9-]{1,200}))?/?$#i', $path, $m)) {
             return null;
         }
+        $slug = strtolower($m[2] ?? '') ?: 'video';
 
-        return ['origin' => 'vidio', 'ref' => $m[1], 'url' => 'https://www.vidio.com/watch/'.$m[1].'-'.strtolower($m[2])];
+        return ['origin' => 'vidio', 'ref' => $m[1], 'url' => 'https://www.vidio.com/watch/'.$m[1].'-'.$slug];
     }
 
     /** Ambil id video (11 karakter) dari berbagai bentuk link YouTube. */

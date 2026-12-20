@@ -111,6 +111,10 @@ class YoutubeImportTest extends TestCase
         );
         $this->assertSame('9793350', ImportController::parseSource('m.vidio.com/embed/9793350-gol-cantik')['ref']);
         $this->assertSame('youtube', ImportController::parseSource('https://youtu.be/wEiWY341GI0')['origin']);
+        // link embed tanpa slug, juga bila tersalin bersama atribut iframe
+        $embed = 'https://www.vidio.com/embed/9793350/?autoplay=true&player_only=true&mute=false" width="560" height="317';
+        $this->assertSame('https://www.vidio.com/watch/9793350-video', ImportController::parseSource($embed)['url']);
+        $this->assertSame('9793350', ImportController::parseSource('<iframe src="https://www.vidio.com/embed/9793350/"></iframe>')['ref']);
         $this->assertArrayHasKey('error', ImportController::parseSource('https://www.vidio.com/premier/4530/liga-champions'));
         $this->assertArrayHasKey('error', ImportController::parseSource('https://www.vidio.com/live/205-sctv'));
         foreach (['https://vidio.com.evil.com/watch/1-a', 'https://www.vidio.com/categories/sports', 'https://www.vidio.com/watch/abc-x'] as $url) {
