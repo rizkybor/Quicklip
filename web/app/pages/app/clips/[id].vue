@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight, Plus, Pencil } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -88,6 +88,34 @@ function moveSeg(i: number, d: number) {
   draft.segments = next
 }
 function removeSeg(i: number) { draft.segments = draft.segments.filter((_: any, k: number) => k !== i) }
+// Tambah potongan baru di akhir clip gabungan (maks 20 potongan, total ≤ 3 menit).
+const MAX_SEGS = 20
+const CLIP_MAX_MS = 180000
+const addingSeg = ref(false)
+const segRoom = computed(() => CLIP_MAX_MS - segs.value.reduce((n, s) => n + s.end_ms - s.start_ms, 0))
+const canAddSeg = computed(() => segs.value.length < MAX_SEGS && segRoom.value >= 1000)
+function addSeg(seg: { start_ms: number, end_ms: number }) {
+  draft.segments = [...draft.segments, seg]
+  addingSeg.value = false
+  nextTick(() => seekClip(segOffset(draft.segments.length - 1)))
+  toast.success('Potongan ditambahkan', 'Simpan untuk merender ulang clip.')
+}
+// Ubah rentang potongan yang sudah ada (bebas sepanjang video sumber; total tetap ≤ 3 menit).
+const editingSeg = ref<number | null>(null)
+const editPick = computed(() => {
+  const i = editingSeg.value
+  const s = i === null ? null : segs.value[i]
+  if (!s) return null
+  return { maxMs: segRoom.value + (s.end_ms - s.start_ms), excludeClipId: clip.value?.id, initial: s, used: segs.value.filter((_, k) => k !== i) }
+})
+function updateSeg(seg: { start_ms: number, end_ms: number }) {
+  const i = editingSeg.value
+  if (i === null) return
+  draft.segments = draft.segments.map((s: any, k: number) => (k === i ? seg : s))
+  editingSeg.value = null
+  nextTick(() => seekClip(segOffset(i)))
+  toast.success(`Potongan ${i + 1} diubah`, 'Simpan untuk merender ulang clip.')
+}
 const showTranslation = computed(() => draft.caption_language === 'id' && !!clip.value?.has_translation)
 const translation = computed<any[]>(() => clip.value?.translation ?? [])
 const showDub = computed(() => draft.caption_language === 'dub' && !!draft.dub_enabled && clip.value?.dub?.status === 'done')
@@ -307,6 +335,17 @@ function scrub(e: MouseEvent) {
 
 // ───────── edit caption per kata ─────────
 function startEdit(w: any) { editing.value = w.i; editText.value = textOf(w) }
+// Mode koreksi: klik sekali langsung mengedit kata (tanpa harus klik dua kali).
+const fixTranscript = ref(false)
+const fixTranslation = ref(false)
+function onWordClick(w: any, fix: boolean) {
+  if (fix) return startEdit(w)
+  segIdx.value = segIndexOf(w.s); seek(w.s)
+}
+const editWidth = computed(() => ({ width: `${Math.min(28, Math.max(5, editText.value.length + 2))}ch` }))
+/** Koreksi transkrip yang belum disimpan → terjemahan akan usang setelah disimpan. */
+const sourceEditsPending = computed(() => Object.keys(draft.caption_overrides).some(k => !/^[td]/.test(k)))
+const translationOutdated = computed(() => !!clip.value?.has_translation && (!!clip.value?.translation_stale || sourceEditsPending.value))
 function commitEdit(w: any) {
   const t = editText.value.trim()
   if (t && t !== w.w) draft.caption_overrides[w.i] = t
@@ -523,7 +562,7 @@ async function translate() {
       clip.value = (await api<any>(`/clips/${clip.value.id}`)).data
     }
     resetDraft(clip.value)
-    if (clip.value.translation_status === 'done') toast.success('Caption diterjemahkan', 'Klik dua kali kata terjemahan untuk mengoreksi. Preview dirender ulang.')
+    if (clip.value.translation_status === 'done') toast.success('Caption diterjemahkan', 'Pakai "Koreksi terjemahan" untuk mengganti kata yang kurang pas. Preview dirender ulang.')
     else if (clip.value.translation_status === 'failed') toast.error('Terjemahan gagal', clip.value.translation_error || 'Coba lagi sebentar lagi.')
   } catch (e: any) {
     toast.error('Tidak bisa menerjemahkan', e.message)
@@ -587,12 +626,14 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       <section class="order-2 lg:order-none border-b lg:border-b-0 lg:border-r border-line flex flex-col min-h-0 max-h-[50dvh] lg:max-h-none" aria-label="Transkrip">
         <div class="px-4 py-3 border-b border-line flex items-center justify-between">
           <h2 class="eyebrow">Transkrip</h2>
-          <span class="hint text-xs">Klik kata untuk lompat</span>
+          <button type="button" class="h-7 px-2 rounded-md border text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+            :class="fixTranscript ? 'border-accent bg-accent-soft text-fg' : 'border-line text-muted hover:text-fg'" :aria-pressed="fixTranscript"
+            @click="fixTranscript = !fixTranscript; editing = null"><Pencil class="size-3.5" />{{ fixTranscript ? 'Selesai koreksi' : 'Koreksi kata' }}</button>
         </div>
         <div class="flex-1 overflow-y-auto px-4 py-3 text-[15px] leading-7">
           <template v-for="w in words" :key="w.i">
             <span v-if="editing === w.i" class="inline-flex">
-              <input v-model="editText" class="input !h-7 !w-28 !px-1.5 text-sm" autofocus
+              <input v-model="editText" class="input !h-7 !px-1.5 text-sm" :style="editWidth" autofocus maxlength="80"
                 @keydown.enter="commitEdit(w)" @keydown.esc="editing = null" @blur="commitEdit(w)">
             </span>
             <span v-else
@@ -603,8 +644,8 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
                 nowMs >= w.s && nowMs <= w.e ? 'underline decoration-info decoration-2 underline-offset-4' : '',
                 w.c < 0.65 && !draft.caption_overrides[w.i] ? 'underline decoration-dashed decoration-warning underline-offset-4' : '',
               ]"
-              :title="w.c < 0.65 ? 'Confidence rendah: cek ejaannya (klik dua kali untuk edit)' : 'Klik dua kali untuk edit teks caption'"
-              @click="segIdx = segIndexOf(w.s); seek(w.s)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
+              :title="fixTranscript ? 'Klik untuk mengoreksi' : w.c < 0.65 ? 'Confidence rendah: cek ejaannya (klik dua kali untuk edit)' : 'Klik dua kali untuk edit teks caption'"
+              @click="onWordClick(w, fixTranscript)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
           </template>
         </div>
         <div v-if="merged" class="border-t border-line p-3 hint text-xs">Transkrip berisi ucapan dari semua potongan, sesuai urutan tayang.</div>
@@ -663,12 +704,15 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
                 <span class="size-6 shrink-0 rounded-full bg-accent text-accent-fg grid place-items-center text-[11px] font-bold mono">{{ i + 1 }}</span>
                 <button class="flex-1 text-left mono text-xs text-muted hover:text-fg" @click="seekClip(segOffset(i))">
                   {{ timecode(s.start_ms) }} → {{ timecode(s.end_ms) }} · <span class="text-fg">{{ timecode(s.end_ms - s.start_ms) }}</span></button>
+                <button class="btn btn-ghost btn-sm !px-1.5 !h-8" :disabled="!clip.video?.proxy_url" :aria-label="`Ubah durasi potongan ${i + 1}`" title="Ubah durasi" @click="editingSeg = i"><Pencil /></button>
                 <button class="btn btn-ghost btn-sm !px-1.5 !h-8" :disabled="i === 0" aria-label="Naikkan" @click="moveSeg(i, -1)"><ArrowUp /></button>
                 <button class="btn btn-ghost btn-sm !px-1.5 !h-8" :disabled="i === segs.length - 1" aria-label="Turunkan" @click="moveSeg(i, 1)"><ArrowDown /></button>
                 <button class="btn btn-ghost btn-sm !px-1.5 !h-8" :disabled="segs.length <= 2" aria-label="Hapus potongan" @click="removeSeg(i)"><Trash2 /></button>
               </li>
             </ol>
-            <p class="hint text-xs flex items-center gap-1.5"><Layers class="size-3.5" />Clip gabungan · {{ segs.length }} potongan · simpan untuk merender ulang</p>
+            <button class="btn btn-sm self-start" :disabled="!canAddSeg || !clip.video?.proxy_url" @click="addingSeg = true"
+              :title="canAddSeg ? '' : segs.length >= MAX_SEGS ? 'Maksimal 20 potongan' : 'Durasi clip sudah 3 menit'"><Plus />Tambah potongan</button>
+            <p class="hint text-xs flex items-center gap-1.5"><Layers class="size-3.5" />Clip gabungan · {{ segs.length }} potongan · sisa {{ timecode(Math.max(0, segRoom)) }} dari 3 menit · simpan untuk merender ulang</p>
           </template>
           <!-- timeline trim: handle volt, playhead ice -->
           <div v-else ref="timeline" class="relative h-10 rounded-md bg-surface border border-line cursor-pointer select-none" @click="scrub">
@@ -714,17 +758,29 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
             <span v-if="clip.translation_status === 'failed' && !translating" class="text-xs text-danger">{{ clip.translation_error }}</span>
           </div>
           <div v-if="showTranslation" class="field">
-            <span class="label">Teks terjemahan</span>
-            <p class="text-[14px] leading-7 rounded-md border border-line p-2 max-h-40 overflow-y-auto">
+            <div class="flex items-center justify-between gap-2">
+              <span class="label">Teks terjemahan</span>
+              <button type="button" class="h-7 px-2 rounded-md border text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                :class="fixTranslation ? 'border-accent bg-accent-soft text-fg' : 'border-line text-muted hover:text-fg'" :aria-pressed="fixTranslation"
+                @click="fixTranslation = !fixTranslation; editing = null"><Pencil class="size-3.5" />{{ fixTranslation ? 'Selesai' : 'Koreksi terjemahan' }}</button>
+            </div>
+            <div v-if="translationOutdated" class="rounded-md border border-warning bg-[color-mix(in_oklab,var(--warning)_10%,transparent)] p-2.5 flex flex-col gap-2 text-xs leading-[18px]" role="status">
+              <p class="flex gap-2"><AlertTriangle class="size-4 shrink-0 text-warning" aria-hidden="true" />
+                <span>{{ sourceEditsPending ? 'Kamu mengoreksi transkrip.' : 'Transkrip atau potongan berubah setelah diterjemahkan.' }}
+                  Terjemahkan ulang supaya terjemahan ikut koreksi terbaru. Koreksi manual di terjemahan akan diganti hasil baru.</span></p>
+              <button class="btn btn-sm self-start" :disabled="translating || clip.translation_status === 'pending'" @click="translate">
+                <Languages class="size-4" />{{ sourceEditsPending ? 'Simpan & terjemahkan ulang' : 'Terjemahkan ulang' }}</button>
+            </div>
+            <p class="text-[14px] leading-7 rounded-md border p-2 max-h-40 overflow-y-auto" :class="fixTranslation ? 'border-accent' : 'border-line'">
               <template v-for="w in translation.filter(inClip)" :key="w.i">
-                <input v-if="editing === w.i" v-model="editText" class="input !h-7 !w-28 !px-1.5 text-sm" autofocus
+                <input v-if="editing === w.i" v-model="editText" class="input !h-7 !px-1.5 text-sm" :style="editWidth" autofocus maxlength="80"
                   @keydown.enter="commitEdit(w)" @keydown.esc="editing = null" @blur="commitEdit(w)">
                 <span v-else class="rounded px-px cursor-pointer hover:bg-soft"
-                  :class="nowMs >= w.s && nowMs <= w.e ? 'underline decoration-info decoration-2 underline-offset-4' : ''"
-                  title="Klik dua kali untuk mengoreksi" @click="seek(w.s)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
+                  :class="[nowMs >= w.s && nowMs <= w.e ? 'underline decoration-info decoration-2 underline-offset-4' : '', draft.caption_overrides[w.i] ? 'text-accent-text' : '']"
+                  :title="fixTranslation ? 'Klik untuk mengganti kata ini' : 'Klik dua kali untuk mengoreksi'" @click="fixTranslation ? startEdit(w) : seek(w.s)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
               </template>
             </p>
-            <span class="hint text-xs">Kalau durasi clip diubah, klik "Terjemahkan ulang" supaya bagian baru ikut diterjemahkan.</span>
+            <span class="hint text-xs">{{ fixTranslation ? 'Klik kata yang salah, ketik penggantinya (boleh beberapa kata), lalu Enter. Simpan untuk merender ulang.' : 'Ada kata yang salah? Klik "Koreksi terjemahan" lalu ketik sendiri penggantinya.' }}</span>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <button v-for="[k, l] in templates" :key="k" class="h-9 rounded-md border text-[13px] font-semibold transition-colors"
@@ -967,5 +1023,9 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
     </div>
 
     <PublishDrawer v-if="publishOpen" :clip="clip" @close="publishOpen = false" @published="load()" />
+    <ManualClipDialog v-if="addingSeg && clip?.video" :video="clip.video" :pick="{ maxMs: segRoom, excludeClipId: clip.id, used: segs }"
+      @picked="addSeg" @close="addingSeg = false" />
+    <ManualClipDialog v-if="editPick && clip?.video" :key="`edit-${editingSeg}`" :video="clip.video" :pick="editPick"
+      @picked="updateSeg" @close="editingSeg = null" />
   </div>
 </template>

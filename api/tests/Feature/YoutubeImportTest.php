@@ -340,6 +340,19 @@ class YoutubeImportTest extends TestCase
         $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.caption_language', 'id')
             ->assertJsonPath('data.translation_status', 'done')->assertJsonPath('data.words.1.w', 'gemilang!');
 
+        // koreksi transkrip setelah diterjemahkan → terjemahan ditandai usang; koreksi kata terjemahan tidak
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.translation_stale', false);
+        $this->patchJson("/api/clips/{$clipId}", ['caption_overrides' => ['t1' => 'luar biasa sekali!']], $auth)->assertOk()
+            ->assertJsonPath('data.translation_stale', false)->assertJsonPath('data.words.1.w', 'luar biasa sekali!');
+        $this->patchJson("/api/clips/{$clipId}", ['caption_overrides' => ['2' => 'saves!']], $auth)->assertOk()
+            ->assertJsonPath('data.translation_stale', true);
+        $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertOk();
+        $this->assertSame('saves!', $this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('source_words.2.w'));
+        $this->postJson("/api/internal/clips/{$clipId}/events", ['type' => 'translated', 'words' => [
+            ['w' => 'Penyelamatan', 's' => 0, 'e' => 500], ['w' => 'gemilang!', 's' => 500, 'e' => 1000],
+        ]], $this->worker())->assertOk();
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.translation_stale', false);
+
         // gagal → status failed dengan pesan, caption tetap
         $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertOk();
         $this->postJson("/api/internal/clips/{$clipId}/events", ['type' => 'translation_failed', 'error' => 'Kredensial Claude belum ada.'], $this->worker())->assertOk();

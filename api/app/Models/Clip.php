@@ -159,6 +159,19 @@ class Clip extends Model
         return $this->sourceWords($padMs);
     }
 
+    /** Sidik teks sumber yang diterjemahkan: kata transkrip (dengan koreksi) beserta waktunya. */
+    public function sourceFingerprint(): string
+    {
+        return sha1(json_encode(array_map(fn ($w) => [$w['w'], $w['s'], $w['e']], $this->sourceWords())));
+    }
+
+    /** Terjemahan dibuat dari transkrip/potongan yang sudah berubah sejak itu. Data lama tanpa sidik dianggap tidak usang. */
+    public function translationStale(): bool
+    {
+        return ! empty($this->translated_words) && $this->translated_from !== null
+            && $this->translated_from !== $this->sourceFingerprint();
+    }
+
     /** Semua kata terjemahan (indeks "t{n}") dengan edit user diterapkan. */
     public function translatedWords(): array
     {
