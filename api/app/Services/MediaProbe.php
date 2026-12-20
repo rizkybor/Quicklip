@@ -27,6 +27,7 @@ class MediaProbe
             'duration_sec' => (int) round((float) ($data['format']['duration'] ?? 0)),
             'width' => $video['width'] ?? null,
             'height' => $video['height'] ?? null,
+            'video_codec' => isset($video['codec_name']) ? mb_substr((string) $video['codec_name'], 0, 32) : null,
             'has_video' => $video !== null,
             'has_audio' => $audio !== null,
         ];

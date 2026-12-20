@@ -25,6 +25,7 @@ class VideoResource extends JsonResource
             'duration_sec' => $this->duration_sec,
             'width' => $this->width,
             'height' => $this->height,
+            'format' => $this->formatLabel(),
             'credit_cost' => $this->duration_sec ? $this->creditCost() : null,
             'thumbnail_url' => Media::url($this->thumbnail_key),
             'proxy_url' => $this->when($request->routeIs('videos.show'), fn () => Media::url($this->proxy_key, 60)),

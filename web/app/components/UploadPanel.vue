@@ -10,7 +10,7 @@ const ACCEPT = ['mp4', 'mov', 'mkv', 'webm']
 const narrow = ref(false)
 onMounted(() => { narrow.value = window.matchMedia('(max-width: 639px)').matches })
 const { workspace } = useSession()
-const maxBytes = computed(() => workspace.value?.max_video_bytes || 8 * 1024 ** 3)
+const maxBytes = computed(() => workspace.value?.max_video_bytes || 3 * 1024 ** 3)
 const maxGb = computed(() => Math.round(maxBytes.value / 1024 ** 3))
 
 async function upload(file: File) {
@@ -106,7 +106,7 @@ function onDrop(e: DragEvent) {
       <div class="relative flex-1 min-w-0">
         <Link2 class="size-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input v-model="link" class="input w-full !pl-9 !border-transparent !bg-transparent focus:!border-line-strong" type="url" inputmode="url"
-          aria-label="Link video YouTube atau Vidio" :placeholder="dragging ? 'Lepas untuk mengunggah' : narrow ? 'Tempel link YouTube / Vidio' : 'Tempel link YouTube atau Vidio, atau seret video ke sini'" :disabled="importing">
+          aria-label="Link video YouTube atau Vidio" :placeholder="dragging ? 'Lepas untuk mengunggah' : narrow ? 'Tempel link video' : 'Tempel link YouTube atau Vidio, atau seret video ke sini'" :disabled="importing">
       </div>
       <button v-if="link.trim()" class="btn btn-primary btn-sm shrink-0" :disabled="importing || !!vidioBlocked || (isVidio && !rights)">{{ importing ? 'Mengimpor…' : 'Impor' }}</button>
       <span v-else class="h-5 w-px bg-line-strong shrink-0" aria-hidden="true" />
@@ -125,6 +125,6 @@ function onDrop(e: DragEvent) {
       </template>
     </div>
   </div>
-  <p class="hidden sm:block hint text-xs mt-2 px-1">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · video dari link YouTube atau Vidio otomatis mencantumkan sumber aslinya</p>
+  <p class="hidden sm:block hint text-[11px] leading-4 mt-1.5 px-1">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · link YouTube/Vidio otomatis mencantumkan sumber</p>
   </div>
 </template>

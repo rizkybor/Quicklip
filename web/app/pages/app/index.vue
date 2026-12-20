@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Scissors, Trash2, RotateCw, Film, Clapperboard, Loader, Coins, Youtube, Upload, ChevronRight, Link2 } from 'lucide-vue-next'
+import { Scissors, Trash2, RotateCw, Film, Clapperboard, Loader, Coins, Youtube, Upload, ChevronRight, Link2, HardDrive } from 'lucide-vue-next'
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const NuxtLinkCmp = resolveComponent('NuxtLink')
+/** Ringkasan file sumber, mis. "2,47 GB · 1080p · MP4 · AV1". */
+const specLine = (v: any) => [bytes(v.size_bytes), v.width && v.height ? `${Math.min(v.width, v.height)}p` : null, v.format].filter(Boolean).join(' · ')
 useHead({ title: 'Video · Quicklip' })
 const { api } = useApi()
 const toast = useToast()
@@ -67,7 +69,7 @@ const openTo = (v: any) => (['ready', 'expired'].includes(v.status) ? `/app/vide
     <header class="flex flex-col gap-1">
       <p class="eyebrow">{{ greeting }}</p>
       <h1 class="page-title">Video</h1>
-      <p class="page-sub">Upload video panjang atau tempel link YouTube. Quicklip mencari momen terbaik untuk Shorts.</p>
+      <p class="page-sub">Upload video panjang atau tempel link YouTube/Vidio. Quicklip mencari momen terbaik untuk Shorts.</p>
     </header>
 
     <!-- ringkasan -->
@@ -128,6 +130,10 @@ const openTo = (v: any) => (['ready', 'expired'].includes(v.status) ? `/app/vide
                 <StatusPill :status="v.status" />
                 <span class="inline-flex items-center gap-1">
                   <Youtube v-if="v.origin === 'youtube'" class="size-3.5" /><Link2 v-else-if="v.origin === 'vidio'" class="size-3.5" aria-label="Vidio" /><Upload v-else class="size-3.5" />{{ relative(v.created_at) }}
+                </span>
+                <span v-if="v.size_bytes && !['uploading', 'importing'].includes(v.status)" class="inline-flex items-center gap-1 whitespace-nowrap"
+                  :title="v.width ? `${v.width}×${v.height}` : 'Ukuran file sumber'">
+                  <HardDrive class="size-3.5 shrink-0" aria-hidden="true" /><span class="mono">{{ specLine(v) }}</span>
                 </span>
                 <span v-if="v.status === 'ready'">{{ v.clips_count }} clip</span>
               </div>

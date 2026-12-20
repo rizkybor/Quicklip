@@ -16,10 +16,10 @@ const features = [
 ]
 
 const principles = [
-  { icon: BadgeCheck, title: 'Kredit pemilik video', body: 'Clip dari video YouTube orang lain selalu menyertakan kredit pemilik aslinya, di video dan di deskripsi.' },
+  { icon: BadgeCheck, title: 'Kredit pemilik video', body: 'Clip dari link YouTube atau Vidio selalu menyertakan kredit pemilik aslinya, di video dan di deskripsi.' },
   { icon: ShieldCheck, title: 'Anti judul asal-asalan', body: 'Judul yang generik atau clickbait berlebihan ditandai, supaya clip tetap jujur terhadap isinya.' },
   { icon: Trash2, title: 'Video sumber tidak disimpan selamanya', body: 'File video sumber dihapus otomatis setelah 7 hari (plan Free) atau 30 hari (plan berbayar). Clip yang sudah jadi tetap tersimpan.' },
-  { icon: Cpu, title: 'AI hanya saat dibutuhkan', body: 'Transkripsi berjalan di server Quicklip. Teks transkrip baru dikirim ke Claude (Anthropic) saat kamu memakai fitur AI: analisis momen, niche, terjemahan, atau deskripsi otomatis.' },
+  { icon: Cpu, title: 'AI hanya saat dibutuhkan', body: 'Transkripsi berjalan di server Quicklip. Teks transkrip baru dikirim ke penyedia AI (Claude bawaan, atau Gemini/GPT dengan kunci sendiri) saat kamu memakai fitur AI: analisis momen, niche, terjemahan, atau deskripsi otomatis.' },
 ]
 
 const stack = ['Laravel', 'Nuxt', 'PostgreSQL', 'Redis', 'FFmpeg', 'Whisper', 'Claude oleh Anthropic']

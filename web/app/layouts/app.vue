@@ -12,6 +12,8 @@ const isActive = (n: any) => (n.exact ? route.path === n.to || route.path.starts
 const immersive = computed(() => route.path.startsWith('/app/clips/'))
 const initials = computed(() => (user.value?.name || '?').split(/\s+/).slice(0, 2).map(s => s[0]?.toUpperCase()).join(''))
 const menuOpen = ref(false)
+const aboutOpen = ref(false)
+function openAbout() { menuOpen.value = false; aboutOpen.value = true }
 watch(() => route.fullPath, () => { menuOpen.value = false })
 </script>
 
@@ -40,6 +42,7 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
               <span class="block text-xs text-muted truncate">{{ workspace?.name }} · {{ workspace?.plan.name }}</span>
             </span>
           </NuxtLink>
+          <button class="btn btn-ghost btn-sm !px-2" aria-label="Tentang Quicklip" title="Tentang Quicklip" @click="openAbout"><Info /></button>
           <button class="btn btn-ghost btn-sm !px-2" aria-label="Keluar" title="Keluar" @click="logout"><LogOut /></button>
         </div>
       </div>
@@ -63,7 +66,7 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
         </div>
         <div class="px-1 pb-2"><CreditMeter /></div>
         <NuxtLink to="/app/profile" class="btn btn-ghost justify-start"><UserRound />Profil</NuxtLink>
-        <NuxtLink to="/about" class="btn btn-ghost justify-start"><Info />Tentang Quicklip</NuxtLink>
+        <button class="btn btn-ghost justify-start" @click="openAbout"><Info />Tentang Quicklip</button>
         <button class="btn btn-ghost justify-start" @click="logout"><LogOut />Keluar</button>
       </div>
     </header>
@@ -84,5 +87,6 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
         </NuxtLink>
       </div>
     </nav>
+    <AboutModal v-if="aboutOpen" @close="aboutOpen = false" />
   </div>
 </template>

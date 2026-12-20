@@ -74,6 +74,34 @@ class SourceVideo extends Model
         ];
     }
 
+    /**
+     * Label format untuk daftar video, mis. "MP4 · H.264". Null bila belum diperiksa.
+     */
+    public function formatLabel(): ?string
+    {
+        $container = match (true) {
+            $this->mime === 'video/mp4' => 'MP4',
+            $this->mime === 'video/quicktime' => 'MOV',
+            in_array($this->mime, ['video/x-matroska', 'video/matroska'], true) => 'MKV',
+            $this->mime === 'video/webm' => 'WebM',
+            default => ($ext = pathinfo((string) $this->original_filename, PATHINFO_EXTENSION)) ? strtoupper($ext) : null,
+        };
+        $codec = match ($this->video_codec) {
+            null, '' => null,
+            'h264' => 'H.264',
+            'hevc' => 'HEVC',
+            'vp9' => 'VP9',
+            'vp8' => 'VP8',
+            'av1' => 'AV1',
+            'prores' => 'ProRes',
+            'mpeg4' => 'MPEG-4',
+            default => strtoupper($this->video_codec),
+        };
+        $parts = array_filter([$container, $codec]);
+
+        return $parts ? implode(' · ', $parts) : null;
+    }
+
     /** Video berasal dari link platform lain (bukan upload file), jadi wajib mencantumkan kredit. */
     public function isImported(): bool
     {
