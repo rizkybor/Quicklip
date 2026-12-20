@@ -231,7 +231,7 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
   <div v-if="clip" class="h-dvh flex flex-col">
     <!-- top bar -->
     <header class="h-14 shrink-0 border-b border-line flex items-center gap-4 px-4">
-      <NuxtLink :to="`/app/videos/${clip.source_video_id}`" class="btn btn-ghost btn-sm"><ArrowLeft />{{ clip.video.title }}</NuxtLink>
+      <NuxtLink :to="`/app/videos/${clip.source_video_id}`" class="btn btn-ghost btn-sm"><ArrowLeft />{{ clip.video?.title }}</NuxtLink>
       <span class="text-muted">/</span>
       <span class="text-sm font-semibold truncate flex-1">Clip #{{ clip.rank }}</span>
       <span v-if="dirty" class="hint text-xs">Ada perubahan belum disimpan</span>
@@ -282,7 +282,7 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           <!-- mode "fit": seluruh frame di tengah, latar blur (perkiraan; hasil render memakai video asli yang di-blur) -->
           <img v-if="fitMode && clip.thumbnail_url" :src="clip.thumbnail_url" alt="" aria-hidden="true"
             class="absolute inset-0 size-full object-cover scale-110 blur-xl brightness-75">
-          <video v-if="clip.video.proxy_url" ref="video" :src="clip.video.proxy_url" class="relative size-full"
+          <video v-if="clip.video?.proxy_url" ref="video" :src="clip.video.proxy_url" class="relative size-full"
             :class="fitMode ? 'object-contain' : 'object-cover'"
             :style="fitMode ? undefined : { objectPosition: `${(draft.crop?.x ?? 0.5) * 100}% 50%` }" playsinline preload="auto"
             @loadedmetadata="onMeta" @play="playing = true" @pause="playing = false; tick()" @seeked="tick" @click="toggle" />
