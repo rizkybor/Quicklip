@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Clip;
+use App\Models\ProcessingJob;
+use App\Models\SourceVideo;
+use Illuminate\Support\Facades\Redis;
+
+/**
+ * Laravel tidak pernah memproses video sendiri: ia hanya menaruh pesan ke Redis Streams.
+ * Worker Python (consumer group "workers") yang mengerjakan tiap tahap.
+ */
+class Pipeline
+{
+    public const STREAM = 'quicklip:jobs';
+
+    public function dispatchJob(ProcessingJob $job): void
+    {
+        $this->publish([
+            'type' => 'clip_job',
+            'job_id' => $job->id,
+        ]);
+    }
+
+    public function dispatchImport(SourceVideo $video): void
+    {
+        $this->publish([
+            'type' => 'import_video',
+            'video_id' => $video->id,
+        ]);
+    }
+
+    public function dispatchRender(Clip $clip, string $quality): void
+    {
+        $this->publish([
+            'type' => 'render_clip',
+            'clip_id' => $clip->id,
+            'quality' => $quality, // preview | final
+        ]);
+    }
+
+    private function publish(array $payload): void
+    {
+        $payload['at'] = now()->toIso8601String();
+        Redis::connection()->client()->xAdd(
+            self::STREAM,
+            '*',
+            ['payload' => json_encode($payload)],
+        );
+    }
+}

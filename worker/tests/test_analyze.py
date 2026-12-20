@@ -1,0 +1,66 @@
+from quicklip.analyze import TARGETS, find_candidates, metadata, topics_in
+from quicklip.captions import chunk_words
+from quicklip.render import crop_box
+from quicklip.slop import title_issues
+from quicklip.transcribe import mock_transcribe
+
+WORDS = mock_transcribe(900, "seed-1")["words"]
+
+
+def test_mock_transcript_is_deterministic_and_ordered():
+    again = mock_transcribe(900, "seed-1")["words"]
+    assert again == WORDS
+    assert all(a["e"] <= b["s"] for a, b in zip(WORDS, WORDS[1:]))
+
+
+def test_candidates_respect_duration_and_do_not_overlap():
+    for target in ("15-30", "30-60"):
+        lo, hi = TARGETS[target]
+        cands = find_candidates(WORDS, {"duration": target, "max_clips": 5}, "job")
+        assert cands
+        for c in cands:
+            assert lo * 0.9 <= c.e - c.s <= hi * 1.1
+            assert c.quality["passed"]
+        for i, a in enumerate(cands):
+            for b in cands[i + 1:]:
+                overlap = max(0, min(a.e, b.e) - max(a.s, b.s))
+                assert overlap <= 0.5 * min(a.e - a.s, b.e - b.s)
+
+
+def test_clips_start_and_end_on_sentence_boundaries():
+    for c in find_candidates(WORDS, {"duration": "30-60", "max_clips": 5}, "job"):
+        assert c.words[-1]["w"].endswith((".", "?", "!"))
+
+
+def test_prompt_boosts_matching_topic():
+    cands = find_candidates(WORDS, {"duration": "30-60", "max_clips": 3, "prompt": "cariin momen bahas pajak"}, "job")
+    assert "pajak" in cands[0].text.lower()
+
+
+def test_generated_titles_are_not_slop():
+    for c in find_candidates(WORDS, {"duration": "30-60", "max_clips": 8}, "job"):
+        meta = metadata(c, "Podcast")
+        assert title_issues(meta["title"]) == []
+        assert meta["hashtags"][0] == "#Shorts" and 3 <= len(meta["hashtags"]) <= 5
+        assert "Potongan dari: Podcast" in meta["description"]
+
+
+def test_slop_guard_flags_clickbait():
+    assert set(title_issues("Kamu TIDAK AKAN PERCAYA ini!!! 😱🔥")) >= {"all_caps", "repeated_punctuation", "emoji"}
+
+
+def test_topics_match_whole_words_only():
+    assert "ai" not in topics_in("gue pakai sampai selesai")
+    assert topics_in("pakai ai buat editing")[0] == "ai"
+
+
+def test_caption_chunks_break_at_sentence_end():
+    chunks = chunk_words([{"w": "Halo.", "s": 0, "e": 300}, {"w": "Apa", "s": 400, "e": 600}, {"w": "kabar", "s": 650, "e": 900}], 3)
+    assert [len(c) for c in chunks] == [1, 2]
+
+
+def test_crop_box_matches_css_object_position():
+    assert crop_box(1280, 720, 0.5) == (404, 718, 438, 0)
+    assert crop_box(1280, 720, 0.0)[2] == 0
+    w, _, x, _ = crop_box(1280, 720, 1.0)
+    assert x + w <= 1280

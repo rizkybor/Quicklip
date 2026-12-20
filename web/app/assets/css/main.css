@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+/* ───────────── Cutline design tokens (PRD § Design system) ───────────── */
+@theme {
+  --color-ink-950: #07090d; --color-ink-900: #0b0e14; --color-ink-850: #11151d;
+  --color-ink-800: #171c26; --color-ink-700: #232a37; --color-ink-600: #343d4e;
+  --color-ink-500: #566074; --color-ink-400: #7d879a; --color-ink-300: #a6afc0;
+  --color-ink-200: #cdd3de; --color-ink-100: #e6e9ef; --color-ink-50: #f4f6f9;
+  --color-volt-300: #dbff7a; --color-volt-400: #c8f542; --color-volt-500: #a8d920;
+  --color-volt-700: #5a7a08; --color-volt-800: #4a6606;
+  --color-ice-400: #6ee7f9; --color-ice-700: #0e7490;
+  --color-coral-500: #ff5a4e; --color-coral-700: #c8352b;
+  --color-mint-400: #3ddc97; --color-mint-700: #047857;
+  --color-amber-400: #fbbf24; --color-amber-700: #b45309;
+
+  /* semantic → utilities: bg-bg, bg-surface, text-muted, border-line, bg-accent … */
+  --color-bg: var(--bg); --color-canvas: var(--bg-canvas); --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted); --color-line: var(--border); --color-line-strong: var(--border-strong);
+  --color-fg: var(--text); --color-muted: var(--text-muted); --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg); --color-accent-text: var(--accent-text); --color-accent-soft: var(--accent-soft);
+  --color-info: var(--info); --color-success: var(--success); --color-warning: var(--warning);
+  --color-danger: var(--danger); --color-danger-fg: var(--danger-fg); --color-soft: var(--status-soft);
+
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px;
+  --ease-quick: cubic-bezier(.2, .8, .2, 1);
+}
+
+:root, [data-theme="dark"] {
+  --bg: var(--color-ink-900); --bg-canvas: var(--color-ink-950); --surface: var(--color-ink-800);
+  --surface-muted: var(--color-ink-850); --border: var(--color-ink-700); --border-strong: var(--color-ink-600);
+  --text: var(--color-ink-100); --text-muted: var(--color-ink-400);
+  --accent: var(--color-volt-400); --accent-hover: var(--color-volt-300); --accent-fg: var(--color-ink-900);
+  --accent-text: var(--color-volt-400); --accent-soft: rgb(200 245 66 / .14);
+  --focus-ring: var(--color-ice-400); --info: var(--color-ice-400); --success: var(--color-mint-400);
+  --warning: var(--color-amber-400); --danger: var(--color-coral-500); --danger-fg: var(--color-ink-900);
+  --status-soft: rgb(255 255 255 / .06); --shadow-overlay: 0 12px 32px -8px rgb(0 0 0 / .5);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: var(--color-ink-50); --bg-canvas: var(--color-ink-100); --surface: #fff;
+  --surface-muted: var(--color-ink-50); --border: var(--color-ink-200); --border-strong: var(--color-ink-300);
+  --text: var(--color-ink-900); --text-muted: var(--color-ink-500);
+  --accent: var(--color-volt-400); --accent-hover: var(--color-volt-500); --accent-fg: var(--color-ink-900);
+  --accent-text: var(--color-volt-800); --accent-soft: rgb(168 217 32 / .22);
+  --focus-ring: var(--color-ice-700); --info: var(--color-ice-700); --success: var(--color-mint-700);
+  --warning: var(--color-amber-700); --danger: var(--color-coral-700); --danger-fg: #fff;
+  --status-soft: rgb(11 14 20 / .05); --shadow-overlay: 0 12px 32px -8px rgb(11 14 20 / .18);
+  color-scheme: light;
+}
+
+html, body { background: var(--bg); color: var(--text); }
+body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* ───────────── Komponen Cutline ───────────── */
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 h-10 px-4 rounded-md border font-semibold text-sm whitespace-nowrap cursor-pointer select-none;
+    border-color: var(--border-strong); background: var(--surface); color: var(--text);
+    transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease; }
+  .btn:hover { border-color: var(--text-muted); }
+  .btn:disabled { @apply opacity-45 cursor-not-allowed; }
+  .btn svg { @apply size-4 shrink-0; }
+  .btn-sm { @apply h-8 px-3 text-[13px]; }
+  .btn-lg { @apply h-12 px-6 text-[15px]; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-ghost { background: transparent; border-color: transparent; }
+  .btn-ghost:hover:not(:disabled) { background: var(--status-soft); border-color: transparent; }
+  .btn-danger { background: var(--danger); border-color: var(--danger); color: var(--danger-fg); }
+
+  .field { @apply flex flex-col gap-1.5; }
+  .label { @apply text-[13px] leading-5 font-medium; }
+  .hint { @apply text-[13px] leading-5; color: var(--text-muted); }
+  .hint-error { color: var(--danger); }
+  .input { @apply h-10 px-3 rounded-md border w-full; font: inherit; background: var(--surface); border-color: var(--border-strong); color: var(--text); }
+  .input::placeholder { color: var(--text-muted); }
+  .input:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-color: var(--focus-ring); }
+  textarea.input { @apply h-auto py-2 leading-5; }
+  select.input { @apply pr-8; }
+
+  .card { @apply rounded-lg border; background: var(--surface); border-color: var(--border); }
+  .eyebrow { @apply text-xs leading-4 font-semibold uppercase tracking-[.04em]; color: var(--text-muted); }
+  .chip { @apply inline-flex items-center gap-1.5 h-6 px-2 rounded-sm border text-xs font-semibold; background: var(--status-soft); border-color: var(--border); }
+  .kbd { @apply text-xs px-1.5 rounded-sm border; font-family: var(--font-mono); border-color: var(--border-strong); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
