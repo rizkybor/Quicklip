@@ -440,18 +440,21 @@ class WorkerController
             return $this->coverEvent($request, $clip, $pipeline);
         }
         $d = $request->validate([
-            'type' => ['required', 'in:rendering,rendered,failed'],
+            'type' => ['required', 'in:rendering,progress,rendered,failed'],
             'quality' => ['required', 'in:preview,final'],
+            'progress' => ['required_if:type,progress', 'integer', 'between:0,100'],
             'key' => ['nullable', 'string'],
             'thumbnail_key' => ['nullable', 'string'],
             'error' => ['nullable', 'string'],
         ]);
 
         match ($d['type']) {
-            'rendering' => $clip->update(['render_status' => 'rendering']),
+            'rendering' => $clip->update(['render_status' => 'rendering', 'render_progress' => 0]),
+            // Progres hanya berarti selama render berjalan (pesan terlambat setelah selesai diabaikan).
+            'progress' => $clip->render_status === 'rendering' ? $clip->update(['render_progress' => $d['progress']]) : null,
             'rendered' => $clip->update($d['quality'] === 'final'
-                ? ['final_key' => $d['key'], 'final_stale' => false, 'render_status' => 'done', 'status' => 'ready']
-                : array_filter(['preview_key' => $d['key'], 'thumbnail_key' => $d['thumbnail_key'] ?? null, 'render_status' => 'done', 'status' => 'ready'])),
+                ? ['final_key' => $d['key'], 'final_stale' => false, 'render_status' => 'done', 'render_progress' => 100, 'status' => 'ready']
+                : array_filter(['preview_key' => $d['key'], 'thumbnail_key' => $d['thumbnail_key'] ?? null, 'render_status' => 'done', 'render_progress' => 100, 'status' => 'ready'])),
             'failed' => $clip->update(['render_status' => 'failed', 'quality' => array_merge($clip->quality ?? [], ['render_error' => $d['error']])]),
         };
 

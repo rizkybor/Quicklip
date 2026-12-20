@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight, Plus, Pencil, ImagePlus, Monitor, Tablet, Smartphone } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight, Plus, Pencil, ImagePlus, Monitor, Tablet, Smartphone, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -496,6 +496,15 @@ const DEVICES = [
 ] as const
 type Device = typeof DEVICES[number]['k']
 const device = ref<Device>('mobile') // default: paling mirip tampilan Shorts
+// Panel kiri (transkrip) & kanan (pengaturan) bisa disembunyikan; diingat di browser.
+const showLeft = ref(true)
+const showRight = ref(true)
+const gridCols = computed(() => ({ gridTemplateColumns: `${showLeft.value ? '360px ' : ''}minmax(0,1fr)${showRight.value ? ' 320px' : ''}` }))
+function togglePanel(side: 'left' | 'right') {
+  const r = side === 'left' ? showLeft : showRight
+  r.value = !r.value
+  try { localStorage.setItem('ql-editor-panels', JSON.stringify({ left: showLeft.value, right: showRight.value })) } catch { /* storage nonaktif */ }
+}
 /** Ilustrasi UI pemutar Shorts di sekitar clip (bisa dimatikan). */
 const platformUi = ref(true)
 function setPlatformUi(on: boolean) {
@@ -510,6 +519,11 @@ onMounted(() => {
   const d = localStorage.getItem('ql-editor-device')
   if (DEVICES.some(x => x.k === d)) device.value = d as Device
   platformUi.value = localStorage.getItem('ql-editor-platform-ui') !== '0'
+  try {
+    const panels = JSON.parse(localStorage.getItem('ql-editor-panels') || '{}')
+    if (panels.left === false) showLeft.value = false
+    if (panels.right === false) showRight.value = false
+  } catch { /* abaikan */ }
 })
 const stageStyle = computed(() => {
   const w = draft.output?.width || 1080, h = draft.output?.height || 1920
@@ -604,12 +618,23 @@ async function translate() {
 }
 
 // ───────── export ─────────
+/** Progres render final untuk animasi (null = masih antre). */
+const renderProgress = ref<number | null>(null)
+const renderLabel = computed(() => {
+  const p = renderProgress.value
+  if (p == null) return 'Menunggu antrean render'
+  if (p < 3) return 'Menyiapkan potongan & caption'
+  if (p < 97) return 'Merender video'
+  return 'Menyelesaikan file'
+})
 async function waitFinal() {
-  for (let i = 0; i < 180; i++) {
+  renderProgress.value = null
+  for (let i = 0; i < 270; i++) {
     const c = (await api<any>(`/clips/${clip.value.id}`)).data
-    if (c.final_ready) { clip.value = { ...clip.value, ...c }; return true }
+    if (c.final_ready) { renderProgress.value = 100; await new Promise(r => setTimeout(r, 500)); clip.value = { ...clip.value, ...c }; return true }
     if (c.render_status === 'failed') throw new Error('Render final gagal. Coba lagi.')
-    await new Promise(r => setTimeout(r, 1500))
+    renderProgress.value = c.render_status === 'rendering' ? Math.max(renderProgress.value ?? 0, c.render_progress ?? 0) : null
+    await new Promise(r => setTimeout(r, 1000))
   }
   throw new Error('Render terlalu lama. Coba lagi sebentar lagi.')
 }
@@ -619,7 +644,6 @@ async function download() {
   try {
     if (!clip.value.final_ready) {
       await api(`/clips/${clip.value.id}/render`, { method: 'POST' })
-      toast.info('Merender 1080×1920', 'Biasanya selesai dalam kurang dari semenit.')
       await waitFinal()
     }
     const { url } = await api<any>(`/clips/${clip.value.id}/download`)
@@ -646,6 +670,9 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
     <!-- top bar -->
     <header class="sticky top-0 z-20 lg:static h-14 shrink-0 border-b border-line flex items-center gap-2 lg:gap-4 px-2 lg:px-4 bg-bg" style="padding-top: env(safe-area-inset-top)">
       <NuxtLink :to="`/app/videos/${clip.source_video_id}`" class="btn btn-ghost btn-sm !px-2 lg:!px-3" aria-label="Kembali"><ArrowLeft /><span class="hidden lg:inline max-w-[260px] truncate">{{ clip.video?.title }}</span></NuxtLink>
+      <button type="button" class="btn btn-ghost btn-sm !px-2" :aria-pressed="showLeft" aria-controls="panel-transkrip"
+        :title="showLeft ? 'Sembunyikan panel transkrip' : 'Tampilkan panel transkrip'" @click="togglePanel('left')">
+        <PanelLeftClose v-if="showLeft" /><PanelLeftOpen v-else /></button>
       <span class="hidden lg:inline text-muted">/</span>
       <span class="text-sm font-semibold truncate flex-1">Clip #{{ clip.rank }}</span>
       <span v-if="dirty" class="hidden lg:inline hint text-xs">Ada perubahan belum disimpan</span>
@@ -653,11 +680,14 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       <button class="btn btn-sm !px-2.5 lg:!px-3" :disabled="!dirty || saving" @click="save()"><Check /><span class="hidden sm:inline">{{ saving ? 'Menyimpan…' : 'Simpan' }}</span></button>
       <button class="btn btn-sm !px-2.5 lg:!px-3" :disabled="exporting" aria-label="Download MP4" @click="download"><Download /><span class="hidden sm:inline">{{ exporting ? 'Merender…' : 'Download MP4' }}</span></button>
       <button class="btn btn-primary btn-sm" @click="openPublish"><Send />Publish</button>
+      <button type="button" class="btn btn-ghost btn-sm !px-2" :aria-pressed="showRight" aria-controls="panel-pengaturan"
+        :title="showRight ? 'Sembunyikan panel pengaturan' : 'Tampilkan panel pengaturan'" @click="togglePanel('right')">
+        <PanelRightClose v-if="showRight" /><PanelRightOpen v-else /></button>
     </header>
 
-    <div class="flex-1 lg:min-h-0 flex flex-col lg:grid lg:grid-cols-[360px_1fr_320px]">
+    <div class="flex-1 lg:min-h-0 flex flex-col lg:grid transition-[grid-template-columns] duration-200" :style="gridCols">
       <!-- transkrip -->
-      <section class="order-2 lg:order-none border-b lg:border-b-0 lg:border-r border-line flex flex-col min-h-0 max-h-[50dvh] lg:max-h-none" aria-label="Transkrip">
+      <section v-show="showLeft" id="panel-transkrip" class="order-2 lg:order-none border-b lg:border-b-0 lg:border-r border-line flex flex-col min-h-0 max-h-[50dvh] lg:max-h-none" aria-label="Transkrip">
         <div class="px-4 py-3 border-b border-line flex items-center justify-between">
           <h2 class="eyebrow">Transkrip</h2>
           <button type="button" class="h-7 px-2 rounded-md border text-xs font-semibold inline-flex items-center gap-1 transition-colors"
@@ -693,7 +723,16 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       </section>
 
       <!-- preview -->
-      <section class="order-1 lg:order-none bg-canvas flex flex-col min-h-0 items-center justify-center-safe gap-4 p-4 lg:p-6 lg:overflow-y-auto">
+      <section class="relative order-1 lg:order-none bg-canvas flex flex-col min-h-0 items-center justify-center-safe gap-4 p-4 lg:p-6 lg:overflow-y-auto">
+        <!-- animasi render final (Download MP4) -->
+        <Transition name="fade">
+          <div v-if="exporting" class="absolute inset-0 z-30 grid place-items-center bg-ink-950/70 backdrop-blur-sm p-6">
+            <div class="card p-6 w-[280px] max-w-full flex flex-col items-center gap-4" style="box-shadow: var(--shadow-overlay)">
+              <RenderProgress :progress="renderProgress" :label="renderLabel"
+                :sub="`${draft.output?.width ?? 1080}×${draft.output?.height ?? 1920} · ${timecode(durationMs)} · download mulai otomatis`" />
+            </div>
+          </div>
+        </Transition>
         <div class="flex items-center gap-1 rounded-md border border-line p-0.5 bg-surface" role="radiogroup" aria-label="Ukuran tampilan pratinjau">
           <button v-for="d in DEVICES" :key="d.k" type="button" role="radio" :aria-checked="device === d.k" :title="d.hint"
             class="h-7 px-2.5 rounded-[5px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
@@ -781,7 +820,7 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       </section>
 
       <!-- properti -->
-      <aside class="order-3 lg:order-none lg:border-l border-line lg:overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+      <aside v-show="showRight" id="panel-pengaturan" class="order-3 lg:order-none lg:border-l border-line lg:overflow-y-auto pb-[env(safe-area-inset-bottom)]">
         <EditorSection id="insight" title="Kenapa clip ini" :icon="Sparkles" :summary="insightSummary">
           <p class="text-[13px] leading-5">{{ clip.reason }}</p>
           <ul class="flex flex-col gap-1.5">
@@ -1098,3 +1137,7 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
   </div>
 </template>
 
+<style>
+.fade-enter-active, .fade-leave-active { transition: opacity .2s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+</style>

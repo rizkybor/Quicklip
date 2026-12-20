@@ -4,6 +4,7 @@ const props = defineProps<{ clip: any; deleting?: boolean; selectable?: boolean;
 const emit = defineEmits<{ delete: [clip: any]; select: [clip: any] }>()
 const published = computed(() => props.clip.publications?.some((p: any) => p.status === 'published'))
 const selected = computed(() => !!props.order)
+const rendering = computed(() => ['queued', 'rendering'].includes(props.clip.render_status))
 const NuxtLink = resolveComponent('NuxtLink')
 function onClick() {
   if (props.selectable) emit('select', props.clip)
@@ -19,9 +20,12 @@ function onClick() {
     <div class="relative aspect-[9/16] bg-canvas overflow-hidden">
       <img v-if="clip.thumbnail_url" :src="clip.thumbnail_url" alt="" class="size-full object-cover" loading="lazy"
         :class="selectable && !selected ? 'opacity-70' : ''">
-      <div v-else class="absolute inset-0 grid place-items-center text-xs text-muted px-4 text-center">
-        {{ clip.render_status === 'rendering' || clip.render_status === 'queued' ? 'Merender preview…' : 'Preview dibuat saat dibuka' }}
+      <div v-else-if="rendering" class="absolute inset-0 grid place-items-center px-3 cc-shimmer">
+        <RenderProgress size="sm" :progress="clip.render_status === 'rendering' ? clip.render_progress : null" label="Merender preview" />
       </div>
+      <div v-else class="absolute inset-0 grid place-items-center text-xs text-muted px-4 text-center">Preview dibuat saat dibuka</div>
+      <span v-if="rendering && clip.thumbnail_url" class="absolute left-2 bottom-2 chip !bg-ink-950/80 !border-transparent text-[11px] flex items-center gap-1.5">
+        <span class="size-2 rounded-full bg-accent animate-pulse" />Merender{{ clip.render_status === 'rendering' && clip.render_progress ? ` ${clip.render_progress}%` : '…' }}</span>
       <span class="absolute right-2 bottom-2 mono text-xs px-1.5 rounded-sm bg-ink-950/80 text-ink-100">{{ timecode(clip.duration_ms) }}</span>
 
       <template v-if="selectable">
@@ -51,3 +55,9 @@ function onClick() {
     </div>
   </component>
 </template>
+
+<style scoped>
+.cc-shimmer { background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / .05) 50%, transparent 70%) 0 0 / 250% 100%; animation: cc-shimmer 1.8s linear infinite; }
+@keyframes cc-shimmer { to { background-position: -250% 0; } }
+@media (prefers-reduced-motion: reduce) { .cc-shimmer { animation: none; } }
+</style>
