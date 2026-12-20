@@ -7,6 +7,7 @@ Claude tidak menerima audio, jadi transkripsi tetap lewat Whisper; Claude dipaka
 """
 import random
 import re
+import logging
 from pathlib import Path
 
 from . import config
@@ -117,14 +118,15 @@ SLANG_LOW_CONF = {"gue", "nggak", "nyelamatin", "males", "nagih", "loncat-loncat
 
 
 def transcribe(audio_path: Path, duration_sec: float, seed: str, vocabulary: list[str] | None = None,
-               language: str | None = None, on_progress=None) -> dict:
+               language: str | None = None, on_progress=None, title: str | None = None) -> dict:
     if config.TRANSCRIBE_PROVIDER == "whisper":
-        return whisper_transcribe(audio_path, duration_sec, vocabulary, language, on_progress)
+        return whisper_transcribe(audio_path, duration_sec, vocabulary, language, on_progress, title)
     if config.TRANSCRIBE_PROVIDER != "mock":
         raise ValueError(f"TRANSCRIBE_PROVIDER tidak dikenal: '{config.TRANSCRIBE_PROVIDER}' (pilih whisper atau mock).")
     return mock_transcribe(duration_sec, seed)
 
 
+log = logging.getLogger("quicklip.transcribe")
 _model = None
 
 
@@ -133,8 +135,21 @@ def _whisper_model():
     if _model is None:
         from faster_whisper import WhisperModel  # import berat, hanya saat dipakai
 
-        _model = WhisperModel(config.WHISPER_MODEL, device=config.WHISPER_DEVICE, compute_type=config.WHISPER_COMPUTE)
+        try:
+            _model = WhisperModel(config.WHISPER_MODEL, device=config.WHISPER_DEVICE, compute_type=config.WHISPER_COMPUTE)
+        except (ValueError, RuntimeError) as e:  # mps eksperimental / cuda tidak ada → tetap jalan di CPU
+            if config.WHISPER_DEVICE in ("cpu", "auto"):
+                raise
+            log.warning("Whisper device %s gagal (%s), pakai CPU", config.WHISPER_DEVICE, e)
+            _model = WhisperModel(config.WHISPER_MODEL, device="cpu", compute_type=config.WHISPER_COMPUTE)
     return _model
+
+
+def _prompt(title: str | None, vocab: list[str]) -> str | None:
+    parts = [title.strip()[:200]] if title and title.strip() else []
+    if vocab:
+        parts.append(", ".join(vocab))
+    return ". ".join(parts) + "." if parts else None
 
 
 def _load_wav(path: Path):
@@ -151,7 +166,7 @@ def _load_wav(path: Path):
 
 
 def whisper_transcribe(audio_path: Path, duration_sec: float, vocabulary: list[str] | None = None,
-                       language: str | None = None, on_progress=None) -> dict:
+                       language: str | None = None, on_progress=None, title: str | None = None) -> dict:
     lang = config.WHISPER_LANGUAGE or language or None
     if lang == "auto":
         lang = None
@@ -162,18 +177,27 @@ def whisper_transcribe(audio_path: Path, duration_sec: float, vocabulary: list[s
         word_timestamps=True,
         vad_filter=True,  # lewati bagian senyap/musik → lebih cepat, lebih sedikit halusinasi
         beam_size=5,
-        initial_prompt=("Istilah: " + ", ".join(vocab) + ".") if vocab else None,
+        # Judul video + kosakata workspace membantu ejaan nama (pemain, klub, merek). Tanpa kata pengantar
+        # berbahasa tertentu supaya tidak membelokkan deteksi bahasa.
+        initial_prompt=_prompt(title, vocab),
         hotwords=" ".join(vocab) if vocab else None,
         condition_on_previous_text=False,  # cegah pengulangan berantai di audio panjang
     )
     words: list[dict] = []
     total = max(1.0, duration_sec)
     for seg in segments:  # generator: transkripsi berjalan selama diiterasi
-        for w in seg.words or []:
+        for i, w in enumerate(seg.words or []):
             text = w.word.strip()
             if not text:
                 continue
             s, e = int(w.start * 1000), int(w.end * 1000)
+            # Token tanpa spasi di depan = lanjutan kata sebelumnya ("Saint" + "-Germain", "1" + "-0").
+            if i and words and not w.word[:1].isspace():
+                prev = words[-1]
+                prev["w"] += text
+                prev["e"] = max(prev["e"], e)
+                prev["c"] = round(min(prev["c"], float(w.probability)), 2)
+                continue
             if words and s < words[-1]["e"]:
                 s = words[-1]["e"]
             words.append({"w": text, "s": s, "e": max(e, s + 40), "sp": 0, "c": round(float(w.probability), 2)})

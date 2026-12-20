@@ -11,6 +11,7 @@ const form = reactive({
   duration: FOOTBALL.test(props.video.title || '') ? '15-30' : '30-60',
   max_clips: 8, caption_template: 'bold_pop', prompt: '',
   content_type: FOOTBALL.test(props.video.title || '') ? 'sports' : 'talk',
+  language: 'auto',
 })
 const CONTENT_TYPES = [
   { value: 'talk', label: 'Obrolan / podcast', hint: 'Dipotong per kalimat utuh' },
@@ -59,6 +60,16 @@ async function start() {
           Clip memakai bingkai seluruh lapangan dengan latar blur. Pelacakan bola belum ada, jadi atur ulang posisinya di editor bila perlu.
         </p>
       </fieldset>
+
+      <label class="field">
+        <span class="label">Bahasa di video</span>
+        <select v-model="form.language" class="input">
+          <option value="auto">Deteksi otomatis</option>
+          <option value="id">Bahasa Indonesia</option>
+          <option value="en">Bahasa Inggris</option>
+        </select>
+        <span class="hint text-xs">Caption mengikuti bahasa ucapan di video, tidak diterjemahkan.</span>
+      </label>
 
       <fieldset class="field">
         <legend class="label mb-1.5">Durasi target clip</legend>
