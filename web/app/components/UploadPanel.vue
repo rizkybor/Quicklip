@@ -55,8 +55,9 @@ const link = ref('')
 const importing = ref(false)
 const rights = ref(false)
 const YT = /^(https?:\/\/)?((www|m|music)\.)?(youtube\.com\/(watch\?|shorts\/|live\/)|youtu\.be\/)/i
-const VIDIO = /(^|[\s"'=])(https?:\/\/)?((www|m)\.)?vidio\.com\//i
+const VIDIO = /(^|[\s"'=])(https?:\/\/)?((www|m)\.)?(vidio\.com|vid\.id)\//i
 const isVidio = computed(() => VIDIO.test(link.value.trim()))
+const isLink = computed(() => isVidio.value || YT.test(link.value.trim()))
 // Premier & live Vidio dilindungi: langsung beri tahu tanpa perlu mengirim.
 const vidioBlocked = computed(() => isVidio.value && /vidio\.com\/(premier|live)\//i.test(link.value)
   ? 'Video Vidio Premier dan siaran live dilindungi, jadi tidak bisa diimpor.' : '')
@@ -114,14 +115,16 @@ function onDrop(e: DragEvent) {
       <input ref="input" type="file" class="hidden" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mkv"
         @change="(e: any) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = '' }">
     </form>
-    <div v-if="isVidio && !progress" class="mt-2 pt-2 border-t border-line px-1 flex flex-col gap-1.5 text-[13px]">
+    <div v-if="isLink && !progress" class="mt-2 pt-2 border-t border-line px-1 flex flex-col gap-1.5 text-[13px]">
       <p v-if="vidioBlocked" role="alert" class="text-danger">{{ vidioBlocked }}</p>
+      <AttributionNotice v-else-if="!isVidio" />
       <template v-else>
         <label class="flex items-start gap-2">
           <input v-model="rights" type="checkbox" class="mt-0.5 accent-[var(--accent)]">
           <span>Saya pemilik video ini atau punya izin untuk memakainya ulang.</span>
         </label>
-        <p class="hint text-xs">Hanya video Vidio yang gratis dan terbuka untuk umum. Video berlangganan, Premier, live, atau ber-DRM akan ditolak. Kredit ke Vidio dan pemiliknya otomatis dicantumkan.</p>
+        <p class="hint text-xs">Hanya video Vidio yang gratis dan terbuka untuk umum. Video berlangganan, Premier, live, atau ber-DRM akan ditolak.</p>
+        <AttributionNotice />
       </template>
     </div>
   </div>

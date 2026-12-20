@@ -913,7 +913,8 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           <label class="flex items-center gap-2 text-[13px]">
             <input v-model="draft.source_credit" type="checkbox" class="accent-[var(--accent)] size-4">Tampilkan watermark sumber di video
           </label>
-          <p class="hint text-xs">Watermark bisa dimatikan. Kredit di deskripsi tetap ada: <span class="mono">{{ clip.source.line }}</span></p>
+          <p class="hint text-xs">Kredit di deskripsi selalu ada: <span class="mono">{{ clip.source.line }}</span></p>
+          <AttributionNotice :off="!draft.source_credit" />
           </template>
           <span class="label mt-1">Watermark channel</span>
           <label class="flex items-center gap-2 text-[13px]" :class="workspace?.watermark_text ? '' : 'opacity-60'">

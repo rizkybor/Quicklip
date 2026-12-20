@@ -43,7 +43,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
         </ul>
 
         <p class="hint text-xs leading-relaxed">
-          Clip dari link YouTube atau Vidio selalu mencantumkan kredit pemilik aslinya. Video sumber dihapus otomatis
+          Clip dari link YouTube atau Vidio wajib mencantumkan atribusi pembuat aslinya; izin hak cipta dan penggunaan di luar itu tanggung jawab pengguna, di luar tanggung jawab Quicklip. Video sumber dihapus otomatis
           setelah 7 hari (Free) atau 30 hari (berbayar). AI hanya dipakai saat fitur AI dijalankan, lewat penyedia
           yang dipilih di Pengaturan → AI.
         </p>

@@ -11,6 +11,7 @@ use App\Services\Pipeline;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -120,6 +121,22 @@ class YoutubeImportTest extends TestCase
         foreach (['https://vidio.com.evil.com/watch/1-a', 'https://www.vidio.com/categories/sports', 'https://www.vidio.com/watch/abc-x'] as $url) {
             $this->assertNull(ImportController::parseSource($url), $url);
         }
+    }
+
+    public function test_vidio_share_short_link_is_expanded_only_to_vidio(): void
+    {
+        Http::fake([
+            'vid.id/6yyp4e' => Http::response('', 302, ['Location' => 'https://www.vidio.com/watch/9793350-gol-indah?utm_source=referral']),
+            'vid.id/jahat1' => Http::response('', 302, ['Location' => 'https://evil.example.com/watch/1-a']),
+        ]);
+        $this->assertSame('https://www.vidio.com/watch/9793350-gol-indah?utm_source=referral', ImportController::expandShortLink('https://vid.id/6yyp4e'));
+        $this->assertSame('https://youtu.be/wEiWY341GI0', ImportController::expandShortLink('https://youtu.be/wEiWY341GI0'));
+
+        $auth = $this->proWorkspaceWithChannel();
+        $this->postJson('/api/imports', ['url' => 'vid.id/6yyp4e', 'rights_confirmed' => true], $auth)
+            ->assertStatus(202)->assertJsonPath('data.origin', 'vidio');
+        $this->postJson('/api/imports', ['url' => 'https://vid.id/jahat1', 'rights_confirmed' => true], $auth)
+            ->assertStatus(422)->assertJsonPath('message', 'Link pendek ini tidak mengarah ke video Vidio.');
     }
 
     public function test_vidio_import_requires_rights_confirmation_and_credits_vidio(): void

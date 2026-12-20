@@ -17,7 +17,7 @@ const faqs = [
   { q: 'Video apa yang paling cocok?', a: 'Podcast, webinar, talkshow, dan livestream dengan obrolan yang padat. Video musik atau tanpa ucapan belum didukung karena pemilihan momen berbasis transkrip.' },
   { q: 'Bagaimana kredit dihitung?', a: '1 kredit = 1 menit video sumber yang dianalisis. Video 45 menit memakai 45 kredit, berapa pun jumlah clip yang dihasilkan. Edit, render ulang, dan download tidak memotong kredit. Kalau proses gagal, kredit kembali otomatis.' },
   { q: 'Apakah aman untuk monetisasi YouTube?', a: 'Quicklip sengaja membatasi 5 Shorts per channel per hari secara default, menolak judul clickbait generik, dan mendorong kamu merapikan setiap clip sebelum publish. Tetap pastikan kamu punya hak atas konten sumbernya.' },
-  { q: 'Bisa memotong video orang lain?', a: 'Bisa. Tempel link YouTube publik atau video Vidio gratis. Nama pemilik dan link aslinya otomatis dicantumkan di setiap clip, tapi izin pakai tetap tanggung jawabmu.' },
+  { q: 'Bisa memotong video orang lain?', a: 'Bisa. Tempel link YouTube publik atau video Vidio gratis. Atribusi wajib: nama pembuat asli dan link sumber otomatis dicantumkan di setiap clip, dan Quicklip menyarankan untuk tidak menghapusnya. Izin hak cipta dan penggunaan di luar itu sepenuhnya tanggung jawabmu, di luar tanggung jawab Quicklip.' },
   { q: 'Bayarnya pakai apa?', a: 'Rupiah, lewat QRIS, virtual account, e-wallet, atau kartu kredit. Tahunan hemat 20%.' },
 ]
 
