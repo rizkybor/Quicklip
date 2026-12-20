@@ -76,14 +76,15 @@ class WorkerController
                 $d = $request->validate(['clips' => ['present', 'array']]);
                 DB::transaction(function () use ($job, $video, $d) {
                     // Job ulang untuk video yang sama mengganti kandidat yang belum pernah dipublish.
-                    $video->clips()->whereDoesntHave('publications')->forceDelete();
+                    // Clip manual buatan kreator tidak ikut diganti.
+                    $video->clips()->whereDoesntHave('publications')->where('manual', false)->forceDelete();
                     foreach ($d['clips'] as $i => $c) {
                         Clip::create([
                             'id' => $c['id'] ?? null,
                             'workspace_id' => $job->workspace_id,
                             'source_video_id' => $video->id,
                             'processing_job_id' => $job->id,
-                            'rank' => $i + 1,
+                            'rank' => $i + 1 + (int) $video->clips()->where('manual', true)->max('rank'),
                             'start_ms' => $c['start_ms'],
                             'end_ms' => $c['end_ms'],
                             'viral_score' => $c['viral_score'],

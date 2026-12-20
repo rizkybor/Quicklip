@@ -24,8 +24,8 @@ const statusLabel: Record<string, [string, string]> = {
 </script>
 
 <template>
-  <div class="max-w-[1080px] mx-auto px-8 py-8 flex flex-col gap-6">
-    <header><h1 class="text-[28px] leading-9 font-bold">Publikasi</h1><p class="hint">Status upload ke YouTube, diurutkan dari yang terbaru.</p></header>
+  <div class="app-page flex flex-col gap-6">
+    <header class="flex flex-col gap-1"><h1 class="page-title">Publikasi</h1><p class="page-sub">Status upload ke YouTube, diurutkan dari yang terbaru.</p></header>
     <div v-if="!items.length" class="card p-10 text-center"><p class="font-semibold">Belum ada yang dipublish</p><p class="hint mt-1">Buka clip, rapikan, lalu klik Publish.</p></div>
     <table v-else class="card w-full text-[13px]">
       <thead><tr class="text-left text-muted border-b border-line"><th class="p-3 font-medium">Judul</th><th class="p-3 font-medium">Channel</th><th class="p-3 font-medium">Tayang</th><th class="p-3 font-medium">Status</th><th /></tr></thead>

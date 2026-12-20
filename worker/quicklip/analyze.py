@@ -80,15 +80,26 @@ def split_sentences(words: list) -> list[Sentence]:
     return out
 
 
+def provider(settings: dict) -> str:
+    """Penganalisis per job: "ai" → claude, "local" → heuristik lokal (audio + kata kunci, tanpa API).
+    Job lama tanpa pilihan mengikuti ANALYZE_PROVIDER di .env."""
+    mode = settings.get("analysis")
+    if mode == "ai":
+        return "claude"
+    if mode == "local":
+        return "mock"
+    if config.ANALYZE_PROVIDER not in ("claude", "mock"):
+        raise ValueError(f"ANALYZE_PROVIDER tidak dikenal: '{config.ANALYZE_PROVIDER}' (pilih claude atau mock).")
+    return config.ANALYZE_PROVIDER
+
+
 def find_candidates(words: list, settings: dict, seed: str, video_title: str | None = None,
                     audio_path=None, duration_ms: int | None = None) -> list[Candidate]:
     lo, hi = TARGETS.get(settings.get("duration", "30-60"), TARGETS["30-60"])
     if settings.get("content_type") == "sports":
-        return sports_candidates(words, settings, lo, hi, video_title, audio_path)
-    if config.ANALYZE_PROVIDER == "claude":
+        return sports_candidates(words, settings, lo, hi, video_title, audio_path, duration_ms)
+    if provider(settings) == "claude":
         return claude_candidates(words, settings, lo, hi, video_title)
-    if config.ANALYZE_PROVIDER != "mock":
-        raise ValueError(f"ANALYZE_PROVIDER tidak dikenal: '{config.ANALYZE_PROVIDER}' (pilih claude atau mock).")
 
     sentences = split_sentences(words)
     stop = {"cari", "cariin", "momen", "bahas", "tentang", "soal", "yang", "waktu", "bintang", "tamu", "pas", "saat", "ngomongin", "bagian"}
@@ -134,7 +145,11 @@ def sports_candidates(words: list, settings: dict, lo: int, hi: int, video_title
     max_clips = int(settings.get("max_clips", 10))
     energy = sports.load_energy(audio_path)
     total = duration_ms or len(energy) * sports.HOP_MS
-    moments = sports.find_moments(energy, words, lo, hi, max_clips + 4, total)
+    use_claude = provider(settings) == "claude" and bool(words)
+    # Dengan Claude sebagai penyaring, kumpulan kandidat dibuat lebar supaya gol tidak terlewat
+    # (biaya tetap kecil: hanya potongan komentar di sekitar tiap puncak yang dikirim).
+    pool = max(3 * max_clips, 18) if use_claude else max(2 * max_clips, max_clips + 4)
+    moments = sports.find_moments(energy, words, lo, hi, pool, total, settings.get("detected_language"))
     cands = []
     for m in moments:
         span = [w for w in words if w["s"] >= m.start_ms and w["e"] <= m.end_ms]
@@ -144,7 +159,7 @@ def sports_candidates(words: list, settings: dict, lo: int, hi: int, video_title
         cands.append(c)
 
     # Tanpa komentar sama sekali tidak ada yang bisa dinilai Claude: pakai heuristik saja (0 token).
-    if config.ANALYZE_PROVIDER == "claude" and any(c.words for c in cands):
+    if use_claude and any(c.words for c in cands):
         from . import llm
 
         reviews = llm.review_sports(cands, video_title, settings.get("vocabulary"), settings.get("prompt"))

@@ -74,11 +74,11 @@ const featureList = (p: any) => [
 </script>
 
 <template>
-  <div class="max-w-[1080px] mx-auto px-8 py-8 flex flex-col gap-10">
-    <header><h1 class="text-[28px] leading-9 font-bold">Pengaturan</h1><p class="hint">{{ workspace?.name }}</p></header>
+  <div class="app-page flex flex-col gap-8 lg:gap-10">
+    <header class="flex flex-col gap-1"><h1 class="page-title">Pengaturan</h1><p class="page-sub">{{ workspace?.name }}</p></header>
 
     <section id="channels" class="flex flex-col gap-3">
-      <h2 class="text-xl font-semibold">Channel YouTube</h2>
+      <h2 class="text-[17px] lg:text-xl font-semibold">Channel YouTube</h2>
       <p class="hint -mt-2">OAuth Google belum dikonfigurasi, jadi channel di sini adalah simulasi: alur publish berjalan penuh tanpa upload sungguhan.</p>
       <ul v-if="channels.length" class="card divide-y divide-[var(--border)]">
         <li v-for="c in channels" :key="c.id" class="p-4 flex items-center gap-3">
@@ -100,7 +100,7 @@ const featureList = (p: any) => [
 
     <section id="billing" class="flex flex-col gap-4">
       <div class="flex items-end gap-4">
-        <div class="flex-1"><h2 class="text-xl font-semibold">Plan & kredit</h2>
+        <div class="flex-1"><h2 class="text-[17px] lg:text-xl font-semibold">Plan & kredit</h2>
           <p class="hint">1 kredit = 1 menit video sumber yang dianalisis. Kredit dikembalikan otomatis kalau job gagal.</p></div>
         <label class="flex items-center gap-2 text-[13px] font-semibold"><input v-model="yearly" type="checkbox" class="accent-[var(--accent)] size-4">Tahunan (hemat 20%)</label>
       </div>
@@ -138,7 +138,7 @@ const featureList = (p: any) => [
 
     <section id="music" class="flex flex-col gap-3 max-w-[640px]">
       <div class="flex items-center justify-between gap-3">
-        <h2 class="text-xl font-semibold">Pustaka backsound</h2>
+        <h2 class="text-[17px] lg:text-xl font-semibold">Pustaka backsound</h2>
         <button class="btn btn-sm" :disabled="music.uploading.value" @click="musicFile?.click()">
           <Upload class="size-4" />{{ music.uploading.value ? 'Mengunggah…' : 'Unggah lagu' }}</button>
         <input ref="musicFile" type="file" class="hidden" accept=".mp3,.m4a,.aac,.wav,.ogg,audio/*" @change="addMusic">
@@ -148,7 +148,7 @@ const featureList = (p: any) => [
         <li v-for="t in music.tracks.value" :key="t.id" class="flex items-center gap-3 p-3">
           <Music class="size-4 text-muted shrink-0" />
           <span class="flex-1 min-w-0 truncate text-[14px] font-semibold">{{ t.name }}</span>
-          <audio v-if="t.url" :src="t.url" controls preload="none" class="h-8 w-56 max-w-[45%]" />
+          <audio v-if="t.url" :src="t.url" controls preload="none" class="hidden sm:block h-8 w-56 max-w-[45%]" />
           <span class="mono text-xs text-muted">{{ timecode(t.duration_sec * 1000) }}</span>
           <button class="btn btn-ghost btn-sm" :aria-label="`Hapus ${t.name}`" @click="removeMusic(t)"><Trash2 class="size-4" /></button>
         </li>
@@ -157,7 +157,7 @@ const featureList = (p: any) => [
     </section>
 
     <section id="watermark" class="flex flex-col gap-3">
-      <h2 class="text-xl font-semibold">Watermark channel</h2>
+      <h2 class="text-[17px] lg:text-xl font-semibold">Watermark channel</h2>
       <p class="hint -mt-2">Nama atau handle channel kamu di atas video. Bisa dimatikan per clip di editor. Perubahan berlaku untuk render berikutnya.</p>
       <div class="flex gap-6 flex-wrap">
         <div class="flex flex-col gap-3 flex-1 min-w-[280px] max-w-[420px]">
@@ -188,7 +188,7 @@ const featureList = (p: any) => [
     </section>
 
     <section class="flex flex-col gap-3 max-w-[640px]">
-      <h2 class="text-xl font-semibold">Kosakata khusus</h2>
+      <h2 class="text-[17px] lg:text-xl font-semibold">Kosakata khusus</h2>
       <p class="hint -mt-2">Nama orang, brand, dan istilah yang sering salah ditranskrip. Dipakai di analisis berikutnya.</p>
       <textarea v-model="vocab" class="input" rows="3" placeholder="Ngobrol Duit, reksa dana, Bibit, Ajaib" />
       <button class="btn self-start" :disabled="busy === 'vocab'" @click="saveVocab">Simpan kosakata</button>

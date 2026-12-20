@@ -267,22 +267,22 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
 </script>
 
 <template>
-  <div v-if="clip" class="h-dvh flex flex-col">
+  <div v-if="clip" class="min-h-dvh lg:h-dvh flex flex-col">
     <!-- top bar -->
-    <header class="h-14 shrink-0 border-b border-line flex items-center gap-4 px-4">
-      <NuxtLink :to="`/app/videos/${clip.source_video_id}`" class="btn btn-ghost btn-sm"><ArrowLeft />{{ clip.video?.title }}</NuxtLink>
-      <span class="text-muted">/</span>
+    <header class="sticky top-0 z-20 lg:static h-14 shrink-0 border-b border-line flex items-center gap-2 lg:gap-4 px-2 lg:px-4 bg-bg" style="padding-top: env(safe-area-inset-top)">
+      <NuxtLink :to="`/app/videos/${clip.source_video_id}`" class="btn btn-ghost btn-sm !px-2 lg:!px-3" aria-label="Kembali"><ArrowLeft /><span class="hidden lg:inline max-w-[260px] truncate">{{ clip.video?.title }}</span></NuxtLink>
+      <span class="hidden lg:inline text-muted">/</span>
       <span class="text-sm font-semibold truncate flex-1">Clip #{{ clip.rank }}</span>
-      <span v-if="dirty" class="hint text-xs">Ada perubahan belum disimpan</span>
-      <button v-if="dirty" class="btn btn-ghost btn-sm" @click="resetDraft(clip)"><Undo2 />Batalkan</button>
-      <button class="btn btn-sm" :disabled="!dirty || saving" @click="save()"><Check />{{ saving ? 'Menyimpan…' : 'Simpan' }}</button>
-      <button class="btn btn-sm" :disabled="exporting" @click="download"><Download />{{ exporting ? 'Merender…' : 'Download MP4' }}</button>
+      <span v-if="dirty" class="hidden lg:inline hint text-xs">Ada perubahan belum disimpan</span>
+      <button v-if="dirty" class="btn btn-ghost btn-sm !px-2 lg:!px-3" aria-label="Batalkan perubahan" @click="resetDraft(clip)"><Undo2 /><span class="hidden lg:inline">Batalkan</span></button>
+      <button class="btn btn-sm !px-2.5 lg:!px-3" :disabled="!dirty || saving" @click="save()"><Check /><span class="hidden sm:inline">{{ saving ? 'Menyimpan…' : 'Simpan' }}</span></button>
+      <button class="btn btn-sm !px-2.5 lg:!px-3" :disabled="exporting" aria-label="Download MP4" @click="download"><Download /><span class="hidden sm:inline">{{ exporting ? 'Merender…' : 'Download MP4' }}</span></button>
       <button class="btn btn-primary btn-sm" @click="openPublish"><Send />Publish</button>
     </header>
 
-    <div class="flex-1 min-h-0 grid grid-cols-[360px_1fr_320px]">
+    <div class="flex-1 lg:min-h-0 flex flex-col lg:grid lg:grid-cols-[360px_1fr_320px]">
       <!-- transkrip -->
-      <section class="border-r border-line flex flex-col min-h-0" aria-label="Transkrip">
+      <section class="order-2 lg:order-none border-b lg:border-b-0 lg:border-r border-line flex flex-col min-h-0 max-h-[50dvh] lg:max-h-none" aria-label="Transkrip">
         <div class="px-4 py-3 border-b border-line flex items-center justify-between">
           <h2 class="eyebrow">Transkrip</h2>
           <span class="hint text-xs">Klik kata untuk lompat</span>
@@ -315,8 +315,8 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       </section>
 
       <!-- preview -->
-      <section class="bg-canvas flex flex-col min-h-0 items-center justify-center gap-4 p-6">
-        <div ref="stage" class="relative h-full max-h-[640px] aspect-[9/16] rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:inline-size]"
+      <section class="order-1 lg:order-none bg-canvas flex flex-col min-h-0 items-center justify-center gap-4 p-4 lg:p-6">
+        <div ref="stage" class="relative h-[min(58dvh,560px)] lg:h-full max-h-[640px] aspect-[9/16] rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:inline-size]"
           style="--stage-w: 100cqw">
           <!-- mode "fit": seluruh frame di tengah, latar blur (perkiraan; hasil render memakai video asli yang di-blur) -->
           <img v-if="fitMode && clip.thumbnail_url" :src="clip.thumbnail_url" alt="" aria-hidden="true"
@@ -340,7 +340,7 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           <div class="flex items-center gap-3">
             <button class="btn btn-sm !px-2.5" :aria-label="playing ? 'Jeda' : 'Putar'" @click="toggle"><Pause v-if="playing" /><Play v-else /></button>
             <span class="mono text-[13px]">{{ timecode(Math.max(0, nowMs - draft.start_ms), true) }} / {{ timecode(durationMs, true) }}</span>
-            <span class="hint text-xs ml-auto"><span class="kbd">Spasi</span> putar/jeda</span>
+            <span class="hidden lg:inline hint text-xs ml-auto"><span class="kbd">Spasi</span> putar/jeda</span>
           </div>
           <!-- timeline trim: handle volt, playhead ice -->
           <div ref="timeline" class="relative h-10 rounded-md bg-surface border border-line cursor-pointer select-none" @click="scrub">
@@ -358,9 +358,9 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       </section>
 
       <!-- properti -->
-      <aside class="border-l border-line overflow-y-auto">
+      <aside class="order-3 lg:order-none lg:border-l border-line lg:overflow-y-auto pb-[env(safe-area-inset-bottom)]">
         <div class="p-4 flex flex-col gap-3 border-b border-line">
-          <div class="flex items-center justify-between"><h2 class="eyebrow">Kenapa clip ini</h2><ScoreBadge :score="clip.viral_score" /></div>
+          <div class="flex items-center justify-between"><h2 class="eyebrow">Kenapa clip ini</h2><span v-if="clip.manual" class="chip">Manual</span><ScoreBadge v-else :score="clip.viral_score" /></div>
           <p class="text-[13px] leading-5">{{ clip.reason }}</p>
           <ul class="flex flex-col gap-1.5">
             <li v-for="q in qualityChecks" :key="q.code" class="flex gap-2 items-start text-[13px] leading-5">

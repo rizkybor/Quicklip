@@ -320,6 +320,43 @@ class YoutubeImportTest extends TestCase
         $this->assertFileDoesNotExist(Media::path($key));
     }
 
+    public function test_manual_mode_prepares_video_and_creator_picks_clip_range(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+
+        // belum disiapkan → belum bisa membuat clip manual
+        $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000], $auth)->assertStatus(409);
+
+        // mode manual tidak butuh durasi target / jumlah clip
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual', 'transcribe' => false], $auth)
+            ->assertStatus(202)->json('data.id');
+        $settings = $this->getJson("/api/internal/jobs/{$job}", $this->worker())->json('job.settings');
+        $this->assertSame('manual', $settings['analysis']);
+        $this->assertFalse($settings['transcribe']);
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+
+        $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 3000], $auth)->assertUnprocessable();
+        $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 9000], $auth)->assertUnprocessable(); // > durasi video 5 dtk
+        $clip = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000], $auth)->assertCreated()
+            ->assertJsonPath('data.manual', true)->assertJsonPath('data.visible', true)
+            ->assertJsonPath('data.source_credit', true)->assertJsonStructure(['data' => ['video' => ['proxy_url']]]);
+        $clipId = $clip->json('data.id');
+        $this->assertStringContainsString('Sumber video asli: Ngobrol Bola', $clip->json('data.description'));
+        $this->assertContains(['render', $clipId, 'preview'], $this->dispatched);
+
+        // proses ulang otomatis (tanpa AI) tidak menghapus clip manual
+        $job2 = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'local', 'duration' => '15-30', 'max_clips' => 3], $auth)->json('data.id');
+        $this->assertSame('local', $this->getJson("/api/internal/jobs/{$job2}", $this->worker())->json('job.settings.analysis'));
+        $this->postJson("/api/internal/jobs/{$job2}/events", ['type' => 'clips', 'clips' => [[
+            'start_ms' => 0, 'end_ms' => 5000, 'viral_score' => 70, 'hook' => 'Otomatis',
+        ]]], $this->worker())->assertOk();
+        $list = $this->getJson("/api/videos/{$videoId}/clips", $auth)->assertOk()->json('data');
+        $this->assertSame([true, false], array_column($list, 'manual'));
+        $this->assertSame($clipId, $list[0]['id']);
+    }
+
     public function test_uploaded_videos_have_no_source_credit(): void
     {
         $auth = $this->proWorkspaceWithChannel();

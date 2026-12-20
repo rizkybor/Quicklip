@@ -43,6 +43,7 @@ Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->
     Route::delete('/videos/{video}', [VideoController::class, 'destroy']);
     Route::post('/videos/{video}/process', [VideoController::class, 'process']);
     Route::get('/videos/{video}/clips', [ClipController::class, 'index']);
+    Route::post('/videos/{video}/clips', [ClipController::class, 'store'])->name('clips.store');
     Route::get('/jobs/{job}', [VideoController::class, 'job']);
 
     Route::get('/clips/{clip}', [ClipController::class, 'show'])->name('clips.show');

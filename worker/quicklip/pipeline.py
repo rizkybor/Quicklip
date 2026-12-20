@@ -75,18 +75,28 @@ def _clip_job(job_id: str, ctx: dict) -> None:
     words_holder = {"words": (ctx.get("transcript") or {}).get("words"),
                     "language": (ctx.get("transcript") or {}).get("language")}
 
+    manual = settings.get("analysis") == "manual"
+
     def _transcribe(rep):
+        if manual and not settings.get("transcribe", True):
+            rep.progress(100)
+            return  # clip manual tanpa caption otomatis
         rep.progress(20)
         t = transcribe(vdir / "audio.wav", duration, seed=video["id"], vocabulary=settings.get("vocabulary"),
                        language=settings.get("language"), title=video.get("title"),
                        on_progress=lambda p: rep.progress(20 + p * 75))
-        if not t["words"] and settings.get("content_type") != "sports":  # laga tanpa komentator tetap bisa dari audio
+        if not t["words"] and settings.get("content_type") != "sports" and not manual:  # laga tanpa komentator tetap bisa dari audio
             raise JobFailed("Tidak ada ucapan yang terdeteksi di video ini.")
         api.job_event(job_id, "transcript", **t)
         words_holder["words"] = t["words"]
         words_holder["language"] = t.get("language")
     run_step(job_id, "transcribe", _transcribe, steps)
-    words = words_holder["words"] or api.job_context(job_id)["transcript"]["words"]
+    if manual:
+        # Mode manual: video siap (proxy + transkrip), kreator memilih sendiri titik clip di aplikasi.
+        for name in ("analyze", "refine", "render_preview"):
+            run_step(job_id, name, lambda rep: rep.progress(100), steps)
+        return
+    words = words_holder["words"] or (api.job_context(job_id).get("transcript") or {}).get("words") or []
 
     # 3. analyze → kandidat disimpan ke file supaya refine bisa diulang tanpa analisis ulang
     cand_file = vdir / f"candidates-{job_id}.json"
@@ -94,7 +104,7 @@ def _clip_job(job_id: str, ctx: dict) -> None:
     def _analyze(rep):
         rep.progress(30)
         try:
-            cands = find_candidates(words, settings, seed=job_id, video_title=video["title"],
+            cands = find_candidates(words, {**settings, "detected_language": words_holder.get("language")}, seed=job_id, video_title=video["title"],
                                     audio_path=vdir / "audio.wav", duration_ms=int(duration * 1000))
         except LLMError as e:
             raise JobFailed(str(e)) from e

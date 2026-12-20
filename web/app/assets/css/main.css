@@ -87,6 +87,27 @@ body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; -webki
   .kbd { @apply text-xs px-1.5 rounded-sm border; font-family: var(--font-mono); border-color: var(--border-strong); }
 }
 
+/* ───────────── Mobile: rasa aplikasi native ───────────── */
+html { -webkit-tap-highlight-color: transparent; text-size-adjust: 100%; }
+@layer components {
+  /* Kerangka halaman dashboard: ruang untuk tab bar bawah di mobile */
+  .app-page { @apply mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8 pt-4 lg:pt-8 pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-12; }
+  .page-title { @apply text-[22px] leading-7 lg:text-[28px] lg:leading-9 font-bold tracking-[-.01em]; }
+  .page-sub { @apply text-[13px] leading-5 lg:text-[15px] lg:leading-6; color: var(--text-muted); }
+  .section-title { @apply text-[15px] leading-6 font-semibold; }
+  .tap { @apply active:scale-[.98] transition-transform; }
+  .pill { @apply inline-flex items-center gap-1.5 h-6 px-2 rounded-full text-xs font-semibold whitespace-nowrap; background: var(--status-soft); }
+}
+@media (max-width: 1023px) {
+  body { font-size: 15px; line-height: 22px; }
+  /* target sentuh ≥ 44px (Apple HIG) dan input 16px supaya iOS tidak auto-zoom */
+  .btn { @apply h-11 rounded-[12px] text-[15px]; }
+  .btn-sm { @apply h-9 px-3 text-sm rounded-[10px]; }
+  .input { @apply h-11 rounded-[12px] text-[16px]; }
+  .card { @apply rounded-[16px]; }
+  .label { @apply text-sm; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }

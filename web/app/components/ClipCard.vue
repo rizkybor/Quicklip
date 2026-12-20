@@ -24,7 +24,8 @@ const published = computed(() => props.clip.publications?.some((p: any) => p.sta
       </span>
     </div>
     <div class="p-3 flex flex-col gap-2">
-      <ScoreBadge :score="clip.viral_score" class="self-start" />
+      <span v-if="clip.manual" class="chip self-start">Manual</span>
+      <ScoreBadge v-else :score="clip.viral_score" class="self-start" />
       <p class="text-[13px] leading-[18px] font-semibold line-clamp-2">“{{ clip.hook }}”</p>
       <p class="mono text-xs text-muted">{{ timecode(clip.start_ms) }} → {{ timecode(clip.end_ms) }}</p>
     </div>
