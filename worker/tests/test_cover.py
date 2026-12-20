@@ -62,10 +62,10 @@ def test_cover_size_follows_youtube_guidance():
 
 def test_every_video_color_filter_runs_in_ffmpeg(tmp_path):
     from quicklip import ffmpeg
-    from quicklip.render import COLOR_FILTERS, video_filter
+    from quicklip.render import COLOR_FILTERS, VIDEO_STYLES, video_filter
     src = tmp_path / "src.mp4"
     ffmpeg.run(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=0.3", "-pix_fmt", "yuv420p", str(src)])
-    for name in [None, "normal", *COLOR_FILTERS, "glow"]:
+    for name in [None, "normal", *COLOR_FILTERS, "glow", *VIDEO_STYLES]:
         for mode in ("fit", "center"):
             vf = video_filter({"mode": mode, "filter": name}, 320, 180, 180, 320)
             assert vf.endswith("[v]") and vf.count("[v]") == 1
@@ -103,3 +103,24 @@ def test_cover_intro_is_shown_only_at_the_start(tmp_path):
     assert r > 180 and b < 80          # awal: thumbnail merah
     r, g, b = pixel(1.2)
     assert b > 150 and r < 80          # setelahnya: video biru
+
+
+def test_drawing_styles_change_the_picture_and_sketch_is_grayscale(tmp_path):
+    from quicklip import ffmpeg
+    from quicklip.render import video_filter
+    src = tmp_path / "src.mp4"
+    ffmpeg.run(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=0.2", "-pix_fmt", "yuv420p", str(src)])
+    frames = {}
+    for name in ("normal", "manga", "anime", "action", "sketch"):
+        vf = video_filter({"mode": "fit", "bg": "black", "filter": name}, 320, 180, 180, 320)
+        out = tmp_path / f"{name}.png"
+        ffmpeg.run(["-i", str(src), "-filter_complex", vf, "-map", "[v]", "-frames:v", "1", str(out)])
+        frames[name] = Image.open(out).convert("RGB")
+    for name in ("manga", "anime", "action", "sketch"):
+        assert frames[name].tobytes() != frames["normal"].tobytes(), name
+    assert frames["manga"].tobytes() != frames["anime"].tobytes()
+    assert frames["action"].tobytes() != frames["anime"].tobytes()
+    # Sketsa hitam-putih (hanya rona kertas tipis); Manga spokon tetap berwarna.
+    r, g, b = frames["sketch"].resize((1, 1), Image.BOX).getpixel((0, 0))
+    assert max(r, g, b) - min(r, g, b) < 25
+    assert len(set(frames["manga"].resize((8, 8)).getdata())) > 8

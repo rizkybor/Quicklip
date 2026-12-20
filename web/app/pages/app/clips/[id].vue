@@ -152,6 +152,9 @@ const videoStyle = computed(() => {
     filter: colorFilterCss(view.value.filter) || undefined,
   }
 })
+const colorFilters = computed(() => (clip.value?.video_filters ?? clip.value?.cover_effects ?? []).filter((f: any) => !f.style))
+const drawStyles = computed(() => (clip.value?.video_filters ?? []).filter((f: any) => f.style))
+const isDrawStyle = computed(() => drawStyles.value.some((f: any) => f.id === view.value.filter))
 const fitBand = computed(() => fitMode.value && box.value.eh < screenH.value - 0.001) // ada ruang latar
 const canPanX = computed(() => box.value.ew > 1.001)
 const canPanY = computed(() => Math.abs(screenH.value - box.value.eh) > 0.001)
@@ -167,7 +170,10 @@ const frameSummary = computed(() => {
   const parts = [fitMode.value ? 'Seluruh frame' : FRAME_MODES.value[1]!.l]
   if (view.value.zoom > 1.001) parts.push(`zoom ${Math.round(view.value.zoom * 100)}%`)
   if (fitMode.value && fitBand.value) parts.push(view.value.bg === 'black' ? 'latar hitam' : 'latar blur')
-  if (view.value.filter !== 'normal') parts.push(`filter ${(clip.value?.cover_effects || []).find((e: any) => e.id === view.value.filter)?.label ?? view.value.filter}`)
+  if (view.value.filter !== 'normal') {
+    const f = (clip.value?.video_filters || clip.value?.cover_effects || []).find((e: any) => e.id === view.value.filter)
+    parts.push(f?.style ? `gaya ${f.label}` : `filter ${f?.label ?? view.value.filter}`)
+  }
   return parts.join(' · ')
 })
 
@@ -1026,7 +1032,7 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           <div class="field">
             <span class="label">Filter warna</span>
             <div class="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Filter warna video">
-              <button v-for="ef in clip.cover_effects" :key="ef.id" type="button" role="radio" :aria-checked="view.filter === ef.id"
+              <button v-for="ef in colorFilters" :key="ef.id" type="button" role="radio" :aria-checked="view.filter === ef.id"
                 class="rounded-md border p-1 flex items-center gap-1.5 text-[11px] font-semibold"
                 :class="view.filter === ef.id ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'" @click="setView({ filter: ef.id })">
                 <span class="size-7 shrink-0 rounded-[4px] overflow-hidden bg-ink-800" aria-hidden="true">
@@ -1034,6 +1040,21 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
                 </span>{{ ef.label }}
               </button>
             </div>
+          </div>
+          <div v-if="drawStyles.length" class="field">
+            <span class="label">Gaya gambar</span>
+            <div class="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Gaya gambar video">
+              <button v-for="ef in drawStyles" :key="ef.id" type="button" role="radio" :aria-checked="view.filter === ef.id"
+                class="rounded-md border p-1 flex items-center gap-1.5 text-[11px] font-semibold"
+                :class="view.filter === ef.id ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
+                @click="setView({ filter: view.filter === ef.id ? 'normal' : ef.id })">
+                <span class="size-7 shrink-0 rounded-[4px] overflow-hidden bg-ink-800" aria-hidden="true">
+                  <img v-if="clip.thumbnail_url" :src="clip.thumbnail_url" alt="" class="size-full object-cover" :style="{ filter: colorFilterCss(ef.id) || undefined }">
+                </span>{{ ef.label }}
+              </button>
+            </div>
+            <p class="hint text-xs">Mengubah seluruh video jadi gambar {{ isDrawStyle ? (drawStyles.find((d: any) => d.id === view.filter)?.label ?? '').toLowerCase() : 'manga, anime, aksi retro, atau sketsa' }}.
+              Pratinjau di atas hanya perkiraan sampai preview selesai dirender. Render 2–4× lebih lama dari biasa. Klik lagi untuk mematikan.</p>
           </div>
           <div class="flex items-center justify-between gap-2">
             <span class="hint text-xs">Seret video di preview untuk menggeser · Ctrl + scroll untuk zoom</span>

@@ -82,8 +82,90 @@ COLOR_FILTERS = {
 }
 
 
+def _manga_filter(W: int, H: int) -> str:
+    """Manga 90an bergaya spokon (manga/anime olahraga), berwarna: bidang warna rata yang jenuh dan
+    kontras (cel 4 tingkat), screentone titik di atas warna hanya pada nada tengah & bayangan
+    (seperti halaman manga berwarna), dan garis tinta tegas. Dicampur di RGB agar tinta & titik
+    tetap netral. Kerapatan titik mengikuti resolusi."""
+    k = min(W, H) / 1080
+    f = round(0.55 / max(k, 0.3), 3)
+    dot = f"sin((X+Y)*{f})*sin((X-Y)*{f})"
+    tone = (f"if(lt(lum(X,Y),60),if(gt({dot},-0.2),120,255),"
+            f"if(lt(lum(X,Y),150),if(gt({dot},0.25),150,255),255))")
+    smooth = f"bilateral=sigmaS={max(3, round(10 * k))}:sigmaR=0.14"
+    cel = "if(lt(val,60),40,if(lt(val,150),120,if(lt(val,205),190,240)))"
+    edge_blur = round(max(0.7, 1.4 * k), 2)
+    return (f"[v0]format=yuv420p,split=3[ma][mb][md];"
+            f"[ma]median=radius={max(1, round(2 * k))},{smooth},{smooth},lutyuv=y='{cel}',"
+            f"eq=saturation=1.6:contrast=1.12,format=gbrp[mc];"
+            f"[md]format=gray,bilateral=sigmaS={max(3, round(8 * k))}:sigmaR=0.12,geq=lum='{tone}',format=gbrp[mt];"
+            f"[mb]format=gray,gblur=sigma={edge_blur},edgedetect=low=0.05:high=0.14,negate,erosion,format=gbrp[ml];"
+            f"[mc][mt]blend=all_mode=multiply[m1];[m1][ml]blend=all_mode=multiply,format=yuv420p[v]")
+
+
+def _sketch_filter(W: int, H: int) -> str:
+    """Sketsa pensil: color dodge (gambar abu-abu ÷ kebalikannya yang diblur) menghasilkan goresan,
+    ditambah garis tepi tegas dan arsiran tipis dari nada aslinya, di atas kertas agak hangat."""
+    k = min(W, H) / 1080
+    dodge_blur = round(max(1.5, 5 * k), 2)
+    edge_blur = round(max(0.6, 1.2 * k), 2)
+    return (f"[v0]format=gray,split=4[sa][sb][se][sg];"
+            f"[sb]negate,gblur=sigma={dodge_blur}[sc];[sa][sc]blend=all_mode=dodge[sd];"
+            f"[se]gblur=sigma={edge_blur},edgedetect=low=0.05:high=0.15,negate[sl];"
+            f"[sd][sl]blend=all_mode=multiply[sm];[sg]eq=contrast=1.4:brightness=0.12[st];"
+            f"[sm][st]blend=all_mode=multiply:all_opacity=0.35,eq=gamma=0.8:contrast=1.15,"
+            f"format=yuv420p,colorbalance=rh=0.05:gh=0.03:bh=-0.03[v]")
+
+
+def _anime_filter(W: int, H: int) -> str:
+    """Anime gaya TV klasik: garis tinta hitam tebal, cel shading tegas 4 tingkat (bukan gradasi),
+    dan warna rata yang jenuh. Detail kecil diratakan dulu (median + bilateral 2×) supaya bidang
+    warnanya bersih; garis tepi ditebalkan dengan erosion sesuai resolusi."""
+    k = min(W, H) / 1080
+    smooth = f"bilateral=sigmaS={max(4, round(14 * k))}:sigmaR=0.15"
+    thick = ",".join(["erosion"] * max(1, round(2 * k)))
+    edge_blur = round(max(0.8, 1.6 * k), 2)
+    cel = "if(lt(val,70),45,if(lt(val,140),115,if(lt(val,200),180,235)))"
+    return (f"[v0]format=yuv420p,split[aa][ab];"
+            f"[aa]median=radius={max(1, round(3 * k))},{smooth},{smooth},lutyuv=y='{cel}',"
+            f"eq=saturation=1.7:contrast=1.05[ac];"
+            f"[ab]format=gray,gblur=sigma={edge_blur},edgedetect=low=0.04:high=0.12,negate,{thick},format=yuv420p[ae];"
+            f"[ac][ae]blend=c0_mode=multiply:c1_mode=normal:c2_mode=normal:c1_opacity=1:c2_opacity=1[v]")
+
+
+def _action_filter(W: int, H: int) -> str:
+    """Aksi Retro: cel shading anime 80/90-an (palet hangat agak pudar, garis tinta tebal, grain
+    film) + garis kecepatan radial (focus lines) dari tepi frame ke tengah. Garis dihitung di
+    setengah resolusi lalu dihaluskan (cepat & tanpa tangga), dan polanya berganti tiap 2 frame
+    seperti animasi 12 fps. Semua penggelapan dicampur di RGB agar garis tetap hitam netral."""
+    k = min(W, H) / 1080
+    smooth = f"bilateral=sigmaS={max(4, round(14 * k))}:sigmaR=0.15"
+    thick = ",".join(["erosion"] * max(1, round(2 * k)))
+    edge_blur = round(max(0.8, 1.6 * k), 2)
+    cel = "if(lt(val,70),52,if(lt(val,140),118,if(lt(val,200),178,228)))"
+    r = "hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))"
+    a = "atan2(Y-H/2,X-W/2)"
+    lines = (f"255-235*gt({r},0.6+0.14*sin({a}*19+floor(N/2)*1.7))"
+             f"*gt(sin({a}*160+6*sin({a}*37+floor(N/2)*2.3)),0.84-0.35*({r}-0.6))")
+    hw, hh = _even(W / 2), _even(H / 2)
+    return (f"[v0]format=yuv420p,split=3[xa][xb][xs];"
+            f"[xa]median=radius={max(1, round(3 * k))},{smooth},{smooth},lutyuv=y='{cel}',eq=saturation=1.3,"
+            f"colorbalance=rm=0.06:gm=0.02:bm=-0.06:rh=0.05:bh=-0.07,noise=c0s=8:c0f=t,format=gbrp[xc];"
+            f"[xb]format=gray,gblur=sigma={edge_blur},edgedetect=low=0.04:high=0.12,negate,{thick},format=gbrp[xe];"
+            f"[xc][xe]blend=all_mode=multiply[xcel];"
+            f"[xs]scale={hw}:{hh},format=gray,geq=lum='{lines}',gblur=sigma=0.7,"
+            f"scale={W}:{H}:flags=bicubic,format=gbrp[xl];"
+            f"[xcel][xl]blend=all_mode=multiply,format=yuv420p[v]")
+
+
+# Gaya gambar video (crop.filter) di luar filter warna; tidak dipakai untuk thumbnail.
+VIDEO_STYLES = {"manga": _manga_filter, "anime": _anime_filter, "action": _action_filter, "sketch": _sketch_filter}
+
+
 def color_filter(name: str | None, W: int, H: int) -> str | None:
     """Rantai filter dari label [v0] ke [v]; None = tanpa filter."""
+    if name in VIDEO_STYLES:
+        return VIDEO_STYLES[name](W, H)
     if name in COLOR_FILTERS:
         return f"[v0]{COLOR_FILTERS[name]}[v]"
     if name == "glow":
@@ -94,8 +176,42 @@ def color_filter(name: str | None, W: int, H: int) -> str | None:
     return None
 
 
+# Latar blur saat gaya gambar aktif: cukup diwarnai senada, tidak ikut digambar ulang
+# (posterize/garis pada gradasi blur menghasilkan gumpalan warna yang jelek).
+STYLE_BACKDROP = {"action": "eq=saturation=1.3,colorbalance=rm=0.06:gm=0.02:bm=-0.06", "manga": "eq=saturation=1.5:contrast=1.1", "anime": "eq=saturation=1.7:contrast=1.05",
+                  "sketch": "hue=s=0,eq=brightness=0.3:contrast=0.5,colorbalance=rh=0.05:gh=0.03:bh=-0.03"}
+
+
+def _styled_fit_filter(name: str, crop: dict, src_w: int, src_h: int, W: int, H: int) -> str | None:
+    """Mode "fit" dengan gaya gambar: gaya diterapkan ke video utama saja, pada ukuran tampilnya
+    (W×fh), sehingga ketebalan garis sebanding dengan isi gambar. None = pakai jalur biasa."""
+    if crop.get("mode") != "fit":
+        return None
+    cx, cy, zoom = crop.get("x", 0.5), crop.get("y", 0.5), crop.get("zoom", 1)
+    cw, ch, x, y, fh, top = fit_box(src_w, src_h, W, H, cx, cy, zoom)
+    if fh >= H:
+        return None
+    fg = f"crop={cw}:{ch}:{x}:{y},scale={W}:{fh}:flags=lanczos"
+    style = VIDEO_STYLES[name](W, fh).replace("[v0]", "[sv0]", 1).removesuffix("[v]") + "[sfg]"
+    if crop.get("bg") == "black":
+        return f"[0:v]{fg}[sv0];{style};[sfg]pad={W}:{H}:0:{top}:black,fps=30,setsar=1[v]"
+    bw, bh, bx, by = crop_box(src_w, src_h, cx, aspect=W / H)
+    return (
+        f"[0:v]split=2[bgsrc][fgsrc];"
+        f"[bgsrc]crop={bw}:{bh}:{bx}:{by},scale={W // 4}:{H // 4},gblur=sigma=12,scale={W}:{H},"
+        f"eq=brightness=-0.12,{STYLE_BACKDROP[name]},format=yuv420p[bg];"
+        f"[fgsrc]{fg}[sv0];{style};"
+        f"[bg][sfg]overlay=0:{top},fps=30,setsar=1[v]"
+    )
+
+
 def video_filter(crop: dict, src_w: int, src_h: int, W: int, H: int) -> str:
     """Bingkai (_frame_filter) + filter warna opsional crop["filter"], berlabel keluaran [v]."""
+    name = crop.get("filter")
+    if name in VIDEO_STYLES:
+        styled = _styled_fit_filter(name, crop, src_w, src_h, W, H)
+        if styled:
+            return styled
     graph = _frame_filter(crop, src_w, src_h, W, H)
     color = color_filter(crop.get("filter"), W, H)
     if not color:
