@@ -38,9 +38,10 @@ useHead({
 const features = [
   { t: 'Thumbnail siap upload', d: '5 gaya teks dan 6 efek foto dari frame clip mana pun. JPG 4K sesuai saran YouTube: 2160×3840 untuk Shorts, 3840×2160 untuk video, 1:1 untuk podcast.', tag: 'Baru' },
   { t: 'Filter warna video', d: 'Vivid, Sinematik, Dramatis, Mono, atau Glow. Langsung terlihat di pratinjau dan ikut ke hasil render.', tag: 'Baru' },
-  { t: 'Pratinjau Desktop, Tablet, Mobile', d: 'Cek posisi caption dan watermark di bingkai ponsel 9:19,5 atau tablet 3:4 sebelum publish.', tag: 'Baru' },
-  { t: 'Koreksi transkrip & terjemahan', d: 'Klik kata yang salah lalu ketik penggantinya. Kalau transkrip berubah, Quicklip mengingatkan untuk menerjemahkan ulang.' },
-  { t: 'Terjemahan & dubbing', d: 'Caption video berbahasa asing diterjemahkan ke Bahasa Indonesia. Bisa juga unggah rekaman dubbing sendiri.' },
+  { t: 'Pratinjau Desktop, Tablet, Mobile', d: 'Cek posisi caption dan watermark di bingkai ponsel 9:19,5 atau tablet 3:4 sebelum publish. Panel transkrip dan pengaturan bisa disembunyikan.' },
+  { t: 'File render lebih ringan', d: 'Encode final dioptimalkan: sekitar 22% lebih kecil dengan kualitas visual setara. Tetap H.264 agar bisa diputar di semua perangkat.', tag: 'Baru' },
+  { t: 'Progres render & publish langsung', d: 'Persentase render dari server, lalu tahap upload dan tayang terlihat satu per satu. Bisa ditutup, proses jalan di latar belakang.', tag: 'Baru' },
+  { t: 'Terjemahan, koreksi & dubbing', d: 'Caption video asing diterjemahkan ke Bahasa Indonesia. Kata yang salah di transkrip atau terjemahan bisa diketik ulang, dan rekaman dubbing bisa diunggah sendiri.' },
   { t: 'Gabung beberapa momen', d: 'Satu clip dari sampai 20 potongan, total maksimal 3 menit. Durasi tiap potongan bisa diubah.' },
   { t: 'Satu clip, banyak platform', d: 'Shorts, Reels, Story, Feed 4:5 atau 1:1, Video 16:9, atau ukuran custom.' },
   { t: 'AI pilihanmu', d: 'Pakai AI bawaan, kunci Claude, Gemini, GPT, atau API kompatibel OpenAI. Bisa juga tanpa AI: analisis lokal atau potong manual.' },
@@ -57,7 +58,7 @@ const demoWords = ['Gaji', 'pertama', 'gue', 'langsung', 'masuk', 'reksa', 'dana
     <header class="max-w-[1200px] mx-auto px-6 h-16 flex items-center gap-6">
       <NuxtLink to="/" aria-label="Quicklip, ke beranda"><AppLogo :size="30" /></NuxtLink>
       <nav class="hidden md:flex gap-5 text-sm text-muted ml-4">
-        <a href="#cara-kerja" class="hover:text-fg">Cara kerja</a><a href="#fitur" class="hover:text-fg">Fitur</a><a href="#harga" class="hover:text-fg">Harga</a><a href="#faq" class="hover:text-fg">FAQ</a><NuxtLink to="/about" class="hover:text-fg">Tentang</NuxtLink>
+        <a href="#cara-kerja" class="hover:text-fg">Cara kerja</a><a href="#fitur" class="hover:text-fg">Fitur</a><a href="#showcase" class="hover:text-fg">Showcase</a><a href="#harga" class="hover:text-fg">Harga</a><a href="#faq" class="hover:text-fg">FAQ</a><NuxtLink to="/about" class="hover:text-fg">Tentang</NuxtLink>
       </nav>
       <div class="ml-auto flex gap-2">
         <template v-if="token"><NuxtLink to="/app" class="btn btn-primary btn-sm">Buka dashboard</NuxtLink></template>
@@ -205,6 +206,8 @@ const demoWords = ['Gaji', 'pertama', 'gue', 'langsung', 'masuk', 'reksa', 'dana
         </div>
       </div>
     </section>
+
+    <LandingShowcase />
 
     <section id="harga" class="max-w-[1200px] mx-auto px-6 py-20 flex flex-col gap-8">
       <div><h2 class="text-[28px] leading-9 font-bold">Harga dalam rupiah</h2><p class="hint mt-2 text-base">1 kredit = 1 menit video sumber. Edit dan render ulang tidak memotong kredit.</p></div>

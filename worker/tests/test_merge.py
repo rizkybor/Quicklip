@@ -23,3 +23,21 @@ def test_merged_clip_renders_segments_back_to_back(tmp_path):
     info = ffmpeg.probe(out)
     assert abs(info["duration"] - 6.5) < 0.15  # 2 + 3 + 1,5 detik
     assert info["has_audio"]
+
+
+def test_final_encode_is_compact_h264_with_bitrate_cap_scaled_to_resolution():
+    from quicklip.render import video_codec_args
+
+    full = video_codec_args(1080, 1920, preview=False)
+    assert full[full.index("-c:v") + 1] == "libx264"
+    assert full[full.index("-preset") + 1] == "slow"
+    assert full[full.index("-crf") + 1] == "23"
+    assert full[full.index("-maxrate") + 1] == "8000k"
+    assert full[full.index("-bufsize") + 1] == "16000k"
+
+    small = video_codec_args(720, 1280, preview=False)
+    assert small[small.index("-maxrate") + 1] == "3556k"
+
+    preview = video_codec_args(540, 960, preview=True)
+    assert preview[preview.index("-preset") + 1] == "veryfast"
+    assert "-maxrate" not in preview
