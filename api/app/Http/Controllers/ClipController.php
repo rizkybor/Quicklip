@@ -56,6 +56,13 @@ class ClipController extends Controller
             'hashtags.*' => ['string', 'max:40'],
             'source_credit' => ['sometimes', 'boolean'],
             'channel_watermark' => ['sometimes', 'boolean'],
+            // Backsound opsional: null = tanpa musik.
+            'music_track_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('music_tracks', 'id')->where('workspace_id', $clip->workspace_id)],
+            'music_volume' => ['sometimes', 'integer', 'between:0,100'],
+            'source_volume' => ['sometimes', 'integer', 'between:0,100'],
+            'music_offset_ms' => ['sometimes', 'integer', 'min:0'],
+        ], [
+            'music_track_id.exists' => 'Backsound tidak ditemukan di pustaka workspace ini.',
         ]);
         if (array_key_exists('description', $data)) {
             $data['description'] = $clip->video->withCredit($data['description']);
@@ -78,7 +85,7 @@ class ClipController extends Controller
                 ->reject(fn ($v) => $v === null || $v === '')->all();
         }
 
-        $visual = array_intersect_key($data, array_flip(['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark']));
+        $visual = array_intersect_key($data, array_flip(['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms']));
         if (($data['caption_language'] ?? null) === 'id' && empty($clip->translated_words)) {
             abort(409, 'Terjemahan belum ada. Klik "Terjemahkan" dulu.');
         }

@@ -49,6 +49,11 @@ class Workspace extends Model
         return $this->hasMany(SourceVideo::class);
     }
 
+    public function musicTracks(): HasMany
+    {
+        return $this->hasMany(MusicTrack::class);
+    }
+
     public function channels(): HasMany
     {
         return $this->hasMany(YoutubeChannel::class);

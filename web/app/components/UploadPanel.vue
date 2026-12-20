@@ -76,40 +76,32 @@ function onDrop(e: DragEvent) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
-  <div class="card border-dashed p-6 flex items-center gap-5 transition-colors"
-    :class="dragging ? '!border-accent bg-accent-soft' : ''"
-    @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="onDrop">
-    <span class="size-12 rounded-lg bg-soft grid place-items-center shrink-0"><Upload class="size-5" /></span>
-    <div v-if="!progress" class="flex-1">
-      <p class="font-semibold">Seret video panjang ke sini</p>
-      <p class="hint">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · durasi mengikuti plan kamu</p>
-    </div>
-    <div v-else class="flex-1 min-w-0">
+  <div>
+  <div class="card p-3 transition-colors" :class="dragging ? '!border-accent bg-accent-soft' : ''"
+    @dragover.prevent="dragging = true" @dragleave.self="dragging = false" @drop.prevent="onDrop">
+    <div v-if="progress" class="px-1 py-1.5">
       <div class="flex justify-between text-[13px] gap-3">
         <span class="truncate font-semibold">{{ progress.name }}</span>
         <span class="mono text-muted shrink-0">{{ bytes(progress.sent) }} / {{ bytes(progress.total) }}</span>
       </div>
-      <div class="mt-2 h-1.5 rounded-full bg-line-strong overflow-hidden">
+      <div class="mt-2 h-1 rounded-full bg-line-strong overflow-hidden">
         <span class="block h-full bg-info transition-[width]" :style="{ width: `${(progress.sent / progress.total) * 100}%` }" />
       </div>
     </div>
-    <button class="btn btn-primary" :disabled="!!progress" @click="input?.click()"><Upload />Pilih file</button>
-    <input ref="input" type="file" class="hidden" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mkv"
-      @change="(e: any) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = '' }">
-  </div>
 
-  <form class="card p-4 flex flex-col gap-3" @submit.prevent="importLink">
-    <div class="flex items-center gap-3">
-      <span class="size-9 rounded-md bg-soft grid place-items-center shrink-0"><Link2 class="size-4" /></span>
-      <input v-model="link" class="input flex-1" type="url" inputmode="url" aria-label="Link video YouTube"
-        placeholder="Atau tempel link video YouTube" :disabled="importing">
-      <button class="btn shrink-0" :disabled="importing || !link.trim()">Impor</button>
-    </div>
-    <p class="text-[13px] text-muted pl-12">
-      Nama channel pemilik dan link video asli otomatis dicantumkan di deskripsi setiap clip.
-      Pakai ulang video orang lain bisa kena klaim hak cipta atau tidak lolos monetisasi YouTube.
-    </p>
-  </form>
+    <form v-else class="flex items-center gap-2" @submit.prevent="importLink">
+      <div class="relative flex-1 min-w-0">
+        <Link2 class="size-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input v-model="link" class="input w-full !pl-9 !border-transparent !bg-transparent focus:!border-line-strong" type="url" inputmode="url"
+          aria-label="Link video YouTube" :placeholder="dragging ? 'Lepas untuk mengunggah' : 'Tempel link YouTube, atau seret video ke sini'" :disabled="importing">
+      </div>
+      <button v-if="link.trim()" class="btn btn-primary btn-sm shrink-0" :disabled="importing">{{ importing ? 'Mengimpor…' : 'Impor' }}</button>
+      <span v-else class="h-5 w-px bg-line-strong shrink-0" aria-hidden="true" />
+      <button type="button" class="btn btn-ghost btn-sm shrink-0" @click="input?.click()"><Upload class="size-4" />Unggah file</button>
+      <input ref="input" type="file" class="hidden" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mkv"
+        @change="(e: any) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = '' }">
+    </form>
+  </div>
+  <p class="hint text-xs mt-2 px-1">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · video dari link YouTube otomatis mencantumkan channel aslinya</p>
   </div>
 </template>

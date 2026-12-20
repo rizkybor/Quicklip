@@ -1,9 +1,22 @@
 <script setup lang="ts">
-import { Youtube, Trash2, Plus } from 'lucide-vue-next'
+import { Youtube, Trash2, Plus, Music, Upload } from 'lucide-vue-next'
 definePageMeta({ layout: 'app', middleware: 'auth' })
 useHead({ title: 'Pengaturan · Quicklip' })
 const { api } = useApi()
 const { workspace, refreshWorkspace } = useSession()
+const music = useMusic()
+const musicFile = ref<HTMLInputElement>()
+onMounted(() => music.load(true).catch(() => {}))
+async function addMusic(e: any) {
+  const f = e.target.files?.[0]
+  e.target.value = ''
+  if (!f) return
+  try { const t = await music.upload(f); toast.success('Backsound ditambahkan', t.name) } catch (err: any) { toast.error('Gagal mengunggah', err.message) }
+}
+async function removeMusic(t: any) {
+  if (!confirm(`Hapus “${t.name}” dari pustaka? Clip yang memakainya kembali tanpa backsound.`)) return
+  try { await music.remove(t.id); toast.success('Backsound dihapus') } catch (err: any) { toast.error('Gagal menghapus', err.message) }
+}
 const toast = useToast()
 const plans = ref<any[]>([])
 const channels = ref<any[]>([])
@@ -121,6 +134,26 @@ const featureList = (p: any) => [
           </tr>
         </tbody>
       </table>
+    </section>
+
+    <section id="music" class="flex flex-col gap-3 max-w-[640px]">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-xl font-semibold">Pustaka backsound</h2>
+        <button class="btn btn-sm" :disabled="music.uploading.value" @click="musicFile?.click()">
+          <Upload class="size-4" />{{ music.uploading.value ? 'Mengunggah…' : 'Unggah lagu' }}</button>
+        <input ref="musicFile" type="file" class="hidden" accept=".mp3,.m4a,.aac,.wav,.ogg,audio/*" @change="addMusic">
+      </div>
+      <p class="hint -mt-2">MP3, M4A, WAV, atau OGG, maks 15 MB. Pilih dan atur volumenya per clip di editor. Pakai musik yang kamu punya hak pakainya.</p>
+      <ul v-if="music.tracks.value.length" class="card divide-y divide-line">
+        <li v-for="t in music.tracks.value" :key="t.id" class="flex items-center gap-3 p-3">
+          <Music class="size-4 text-muted shrink-0" />
+          <span class="flex-1 min-w-0 truncate text-[14px] font-semibold">{{ t.name }}</span>
+          <audio v-if="t.url" :src="t.url" controls preload="none" class="h-8 w-56 max-w-[45%]" />
+          <span class="mono text-xs text-muted">{{ timecode(t.duration_sec * 1000) }}</span>
+          <button class="btn btn-ghost btn-sm" :aria-label="`Hapus ${t.name}`" @click="removeMusic(t)"><Trash2 class="size-4" /></button>
+        </li>
+      </ul>
+      <p v-else class="hint">Belum ada backsound.</p>
     </section>
 
     <section id="watermark" class="flex flex-col gap-3">

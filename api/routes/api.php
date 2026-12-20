@@ -5,6 +5,7 @@ use App\Http\Controllers\BillingController;
 use App\Http\Controllers\ChannelController;
 use App\Http\Controllers\ClipController;
 use App\Http\Controllers\ImportController;
+use App\Http\Controllers\MusicController;
 use App\Http\Controllers\Internal\ImportWorkerController;
 use App\Http\Controllers\Internal\WorkerController;
 use App\Http\Controllers\PublicationController;
@@ -47,6 +48,9 @@ Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->
     Route::get('/clips/{clip}', [ClipController::class, 'show'])->name('clips.show');
     Route::patch('/clips/{clip}', [ClipController::class, 'update'])->name('clips.update');
     Route::delete('/clips/{clip}', [ClipController::class, 'destroy']);
+    Route::get('/music', [MusicController::class, 'index']);
+    Route::post('/music', [MusicController::class, 'store'])->middleware('throttle:30,60');
+    Route::delete('/music/{music}', [MusicController::class, 'destroy']);
     Route::post('/clips/{clip}/render', [ClipController::class, 'render']);
     Route::post('/clips/{clip}/translate', [ClipController::class, 'translate'])->name('clips.translate')->middleware('throttle:30,60');
     Route::get('/clips/{clip}/download', [ClipController::class, 'download']);

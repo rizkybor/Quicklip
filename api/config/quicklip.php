@@ -17,6 +17,9 @@ return [
         'extensions' => ['mp4', 'mov', 'mkv', 'webm'],
     ],
 
+    // Pustaka backsound per workspace.
+    'music' => ['max_kb' => 15 * 1024, 'max_tracks' => 50],
+
     // Retensi video sumber (PRD NFR Privasi data), dalam hari.
     'retention_days' => ['free' => 7, 'paid' => 30],
 
