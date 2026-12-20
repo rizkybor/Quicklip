@@ -720,6 +720,26 @@ class YoutubeImportTest extends TestCase
         $this->assertSame('cinematic', $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.crop.filter'));
     }
 
+    public function test_render_progress_is_reported_while_rendering(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual'], $auth)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+        $id = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000], $auth)->assertCreated()->json('data.id');
+        $event = fn (array $d) => $this->postJson("/api/internal/clips/{$id}/events", $d + ['quality' => 'final'], $this->worker());
+
+        $event(['type' => 'rendering'])->assertOk();
+        $event(['type' => 'progress', 'progress' => 140])->assertUnprocessable();
+        $event(['type' => 'progress', 'progress' => 42])->assertOk();
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonPath('data.render_status', 'rendering')->assertJsonPath('data.render_progress', 42);
+
+        $event(['type' => 'rendered', 'key' => 'x/final.mp4'])->assertOk();
+        $event(['type' => 'progress', 'progress' => 60])->assertOk(); // terlambat: diabaikan
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonPath('data.render_status', 'done')->assertJsonPath('data.render_progress', 100);
+    }
+
     public function test_thumbnail_is_generated_from_a_frame_with_chosen_style(): void
     {
         $auth = $this->proWorkspaceWithChannel();

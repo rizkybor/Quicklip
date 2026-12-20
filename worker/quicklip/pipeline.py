@@ -200,6 +200,22 @@ def handle_render(clip_id: str, quality: str) -> None:
         api.clip_event(clip_id, "failed", quality=quality, error=str(e)[:500])
 
 
+def _progress_reporter(clip_id: str, quality: str):
+    """Kirim progres render (0–99) ke API, paling sering tiap ~0,8 dtk, untuk animasi di editor."""
+    state = {"t": 0.0, "p": -1}
+
+    def report(frac: float) -> None:
+        pct = max(0, min(99, int(frac * 100)))
+        now = time.monotonic()
+        if pct > state["p"] and now - state["t"] >= 0.8:
+            state.update(t=now, p=pct)
+            try:
+                api.clip_event(clip_id, "progress", quality=quality, progress=pct)
+            except Exception:  # noqa: BLE001 - progres hanya kosmetik; render jalan terus
+                log.debug("progres render %s gagal dikirim", clip_id)
+    return report
+
+
 def _render(clip_id: str, quality: str, on_progress=None) -> None:
     ctx = api.clip_context(clip_id)
     root = Path(ctx["media_root"])
@@ -210,6 +226,8 @@ def _render(clip_id: str, quality: str, on_progress=None) -> None:
         raise RuntimeError("Video sumber sudah tidak tersedia (lewat masa retensi).")
 
     api.clip_event(clip_id, "rendering", quality=quality)
+    if on_progress is None:
+        on_progress = _progress_reporter(clip_id, quality)
     size = output_size(clip.get("output"), final, r["max_height"])
     out = root / video["dir"] / "clips" / clip_id / (f"final-{int(time.time())}.mp4" if final else f"preview-{int(time.time())}.mp4")
 

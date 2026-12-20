@@ -74,6 +74,7 @@ class ClipResource extends JsonResource
             'quality' => (object) $this->quality,
             'status' => $this->status,
             'render_status' => $this->render_status,
+            'render_progress' => (int) $this->render_progress,
             'edited' => $this->edited,
             'final_ready' => $this->final_key && ! $this->final_stale,
             'preview_url' => Media::url($this->preview_key, 60),
