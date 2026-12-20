@@ -187,6 +187,8 @@ const featureList = (p: any) => [
       </div>
     </section>
 
+    <DescriptionTemplateManager />
+
     <section class="flex flex-col gap-3 max-w-[640px]">
       <h2 class="text-[17px] lg:text-xl font-semibold">Kosakata khusus</h2>
       <p class="hint -mt-2">Nama orang, brand, dan istilah yang sering salah ditranskrip. Dipakai di analisis berikutnya.</p>

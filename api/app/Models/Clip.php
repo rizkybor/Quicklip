@@ -15,6 +15,9 @@ class Clip extends Model
     /** FR-QUAL-04: di bawah ambang ini clip masuk tab "Kandidat lain". */
     public const VISIBLE_MIN_SCORE = 40;
 
+    /** Batas keras durasi setiap clip (YouTube Shorts): 3 menit. */
+    public const MAX_MS = 180000;
+
     public const TEMPLATES = ['bold_pop', 'clean', 'karaoke', 'highlight', 'minimal'];
 
     protected $guarded = [];
@@ -29,6 +32,10 @@ class Clip extends Model
             'caption_style' => 'array',
             'caption_overrides' => 'array',
             'translated_words' => 'array',
+            'segments' => 'array',
+            'dub_enabled' => 'boolean',
+            'dub_words' => 'array',
+            'dub_translated_words' => 'array',
             'crop' => 'array',
             'quality' => 'array',
             'standalone_context' => 'boolean',
@@ -54,7 +61,48 @@ class Clip extends Model
 
     public function durationMs(): int
     {
-        return $this->end_ms - $this->start_ms;
+        return array_sum(array_map(fn ($s) => $s['end_ms'] - $s['start_ms'], $this->segmentList()));
+    }
+
+    /**
+     * Potongan waktu clip di video sumber, berurutan sesuai urutan tayang.
+     *
+     * @return list<array{start_ms: int, end_ms: int}>
+     */
+    public function segmentList(): array
+    {
+        return $this->segments ?: [['start_ms' => $this->start_ms, 'end_ms' => $this->end_ms]];
+    }
+
+    public function isMerged(): bool
+    {
+        return count($this->segments ?? []) > 1;
+    }
+
+    /** Apakah rentang [s, e] (ms di video sumber) masuk salah satu potongan clip. */
+    public function covers(int $s, int $e): bool
+    {
+        foreach ($this->segmentList() as $seg) {
+            if ($s >= $seg['start_ms'] && $e <= $seg['end_ms']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Waktu di video sumber → waktu di clip hasil (potongan disambung berurutan). */
+    public function clipTime(int $ms): int
+    {
+        $offset = 0;
+        foreach ($this->segmentList() as $seg) {
+            if ($ms >= $seg['start_ms'] && $ms <= $seg['end_ms']) {
+                return $offset + $ms - $seg['start_ms'];
+            }
+            $offset += $seg['end_ms'] - $seg['start_ms'];
+        }
+
+        return max(0, $ms - $this->start_ms);
     }
 
     public function scoreLabel(): string
@@ -79,9 +127,11 @@ class Clip extends Model
      */
     public function words(int $padMs = 0): array
     {
+        if ($padMs === 0 && $this->showsDub()) {
+            return $this->dubCaptionWords();
+        }
         if ($padMs === 0 && $this->showsTranslation()) {
-            return array_values(array_filter($this->translatedWords(),
-                fn ($w) => $w['s'] >= $this->start_ms && $w['e'] <= $this->end_ms));
+            return $this->inPlaybackOrder(array_filter($this->translatedWords(), fn ($w) => $this->covers($w['s'], $w['e'])));
         }
 
         return $this->sourceWords($padMs);
@@ -100,26 +150,96 @@ class Clip extends Model
         return $out;
     }
 
+    public function hasDub(): bool
+    {
+        return $this->dub_status === 'done' && $this->dub_key && ! empty($this->dub_words);
+    }
+
+    public function showsDub(): bool
+    {
+        return $this->caption_language === 'dub' && $this->dub_enabled && $this->hasDub();
+    }
+
+    /**
+     * Caption dari rekaman dubbing (terjemahan Indonesia bila ada), dipetakan ke waktu video sumber
+     * supaya editor, render, dan SRT bisa memakainya seperti kata transkrip biasa. Indeks "d{n}".
+     */
+    public function dubCaptionWords(): array
+    {
+        $out = [];
+        $length = $this->durationMs();
+        foreach (($this->dub_translated_words ?: $this->dub_words) ?? [] as $n => $w) {
+            $s = $this->dub_offset_ms + $w['s'];
+            if ($s >= $length) {
+                break;
+            }
+            [$abs, $segEnd] = $this->sourceTime($s);
+            $out[] = [
+                'w' => $this->caption_overrides["d{$n}"] ?? $w['w'],
+                's' => $abs,
+                'e' => min($segEnd, $abs + max(40, $w['e'] - $w['s'])),
+                'c' => $w['c'] ?? 1,
+                'i' => "d{$n}",
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Waktu di clip hasil → [waktu di video sumber, akhir potongan yang memuatnya].
+     *
+     * @return array{0: int, 1: int}
+     */
+    public function sourceTime(int $clipMs): array
+    {
+        $offset = 0;
+        $segments = $this->segmentList();
+        foreach ($segments as $seg) {
+            $len = $seg['end_ms'] - $seg['start_ms'];
+            if ($clipMs < $offset + $len) {
+                return [$seg['start_ms'] + $clipMs - $offset, $seg['end_ms']];
+            }
+            $offset += $len;
+        }
+        $last = end($segments);
+
+        return [$last['end_ms'], $last['end_ms']];
+    }
+
     public function showsTranslation(): bool
     {
         return $this->caption_language === 'id' && ! empty($this->translated_words);
     }
 
-    /** Kata transkrip asli di dalam rentang clip (+ padding), dengan edit caption user diterapkan. */
+    /**
+     * Kata transkrip asli di dalam rentang clip (+ padding), dengan edit caption user diterapkan.
+     * Clip gabungan tidak memakai padding: hanya kata di dalam potongannya.
+     */
     public function sourceWords(int $padMs = 0): array
     {
         $words = $this->video->transcript?->words ?? [];
+        $merged = $this->isMerged();
         $from = $this->start_ms - $padMs;
         $to = $this->end_ms + $padMs;
         $out = [];
         foreach ($words as $i => $w) {
-            if ($w['s'] >= $from && $w['e'] <= $to) {
+            if ($merged ? $this->covers($w['s'], $w['e']) : ($w['s'] >= $from && $w['e'] <= $to)) {
                 $w['i'] = $i;
                 $w['w'] = $this->caption_overrides[(string) $i] ?? $w['w'];
                 $out[] = $w;
             }
         }
 
-        return $out;
+        return $merged ? $this->inPlaybackOrder($out) : $out;
+    }
+
+    /** Urutkan kata sesuai urutan tayang clip gabungan (bisa berbeda dari urutan waktu sumber). */
+    private function inPlaybackOrder(array $words): array
+    {
+        $words = array_values($words);
+        usort($words, fn ($a, $b) => $this->clipTime($a['s']) <=> $this->clipTime($b['s']));
+
+        return $words;
     }
 }

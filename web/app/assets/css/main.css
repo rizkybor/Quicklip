@@ -104,6 +104,7 @@ html { -webkit-tap-highlight-color: transparent; text-size-adjust: 100%; }
   .btn { @apply h-11 rounded-[12px] text-[15px]; }
   .btn-sm { @apply h-9 px-3 text-sm rounded-[10px]; }
   .input { @apply h-11 rounded-[12px] text-[16px]; }
+  textarea.input { @apply h-auto py-2.5 leading-6; }
   .card { @apply rounded-[16px]; }
   .label { @apply text-sm; }
 }

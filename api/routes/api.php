@@ -4,10 +4,11 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\ChannelController;
 use App\Http\Controllers\ClipController;
+use App\Http\Controllers\DescriptionTemplateController;
 use App\Http\Controllers\ImportController;
-use App\Http\Controllers\MusicController;
 use App\Http\Controllers\Internal\ImportWorkerController;
 use App\Http\Controllers\Internal\WorkerController;
+use App\Http\Controllers\MusicController;
 use App\Http\Controllers\PublicationController;
 use App\Http\Controllers\UploadController;
 use App\Http\Controllers\VideoController;
@@ -44,6 +45,7 @@ Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->
     Route::post('/videos/{video}/process', [VideoController::class, 'process']);
     Route::get('/videos/{video}/clips', [ClipController::class, 'index']);
     Route::post('/videos/{video}/clips', [ClipController::class, 'store'])->name('clips.store');
+    Route::post('/videos/{video}/clips/merge', [ClipController::class, 'merge'])->name('clips.merge');
     Route::get('/jobs/{job}', [VideoController::class, 'job']);
 
     Route::get('/clips/{clip}', [ClipController::class, 'show'])->name('clips.show');
@@ -53,6 +55,11 @@ Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->
     Route::post('/music', [MusicController::class, 'store'])->middleware('throttle:30,60');
     Route::delete('/music/{music}', [MusicController::class, 'destroy']);
     Route::post('/clips/{clip}/render', [ClipController::class, 'render']);
+    Route::post('/videos/{video}/niche', [VideoController::class, 'niche'])->name('videos.niche')->middleware('throttle:20,60');
+    Route::get('/description-templates', [DescriptionTemplateController::class, 'index']);
+    Route::put('/description-templates', [DescriptionTemplateController::class, 'update']);
+    Route::post('/clips/{clip}/dub', [ClipController::class, 'dubUpload'])->name('clips.dub')->middleware('throttle:30,60');
+    Route::delete('/clips/{clip}/dub', [ClipController::class, 'dubDestroy'])->name('clips.dub.destroy');
     Route::post('/clips/{clip}/translate', [ClipController::class, 'translate'])->name('clips.translate')->middleware('throttle:30,60');
     Route::get('/clips/{clip}/download', [ClipController::class, 'download']);
     Route::get('/clips/{clip}/srt', [ClipController::class, 'srt']);
@@ -75,6 +82,8 @@ Route::prefix('internal')->middleware(VerifyWorkerSecret::class)->group(function
     Route::post('/jobs/{job}/events', [WorkerController::class, 'jobEvent']);
     Route::get('/clips/{clip}', [WorkerController::class, 'clipContext']);
     Route::post('/clips/{clip}/events', [WorkerController::class, 'clipEvent']);
+    Route::get('/videos/{video}/niche', [WorkerController::class, 'nicheContext']);
+    Route::post('/videos/{video}/niche', [WorkerController::class, 'nicheEvent']);
     Route::get('/imports/{video}', [ImportWorkerController::class, 'context']);
     Route::post('/imports/{video}/events', [ImportWorkerController::class, 'event']);
 });

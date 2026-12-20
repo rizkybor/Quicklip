@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -30,10 +30,13 @@ let raf = 0
 useHead(() => ({ title: `${clip.value?.title || 'Editor clip'} · Quicklip` }))
 
 // ───────── data ─────────
-const EDITABLE = ['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags'] as const
+const EDITABLE = ['start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags'] as const
 
 function resetDraft(c: any) {
   for (const k of EDITABLE) draft[k] = JSON.parse(JSON.stringify(c[k] ?? (k === 'caption_overrides' ? {} : null)))
+  draft.dub_enabled = !!c.dub?.enabled
+  draft.dub_offset_ms = c.dub?.offset_ms ?? 0
+  draft.dub_source_volume = c.dub?.source_volume ?? 15
   draft.caption_overrides = {}
   draft.hashtagsText = (c.hashtags || []).join(' ')
 }
@@ -50,19 +53,59 @@ onBeforeUnmount(() => { cancelAnimationFrame(raf); window.removeEventListener('k
 
 const words = computed<any[]>(() => clip.value?.transcript ?? [])
 const textOf = (w: any) => draft.caption_overrides?.[w.i] ?? w.w
-const inClip = (w: any) => w.s >= draft.start_ms && w.e <= draft.end_ms
+// Clip gabungan = beberapa potongan diputar berurutan. Clip biasa = satu potongan [start, end].
+const merged = computed(() => !!clip.value?.merged)
+const segs = computed<{ start_ms: number; end_ms: number }[]>(() => merged.value && draft.segments?.length
+  ? draft.segments : [{ start_ms: draft.start_ms, end_ms: draft.end_ms }])
+const segIdx = ref(0)
+const inClip = (w: any) => segs.value.some(s => w.s >= s.start_ms && w.e <= s.end_ms)
+const segOffset = (i: number) => segs.value.slice(0, i).reduce((n, s) => n + s.end_ms - s.start_ms, 0)
+/** Posisi di clip hasil (ms) untuk posisi video sumber saat ini. */
+const clipNow = computed(() => {
+  const s = segs.value[segIdx.value] ?? segs.value[0]!
+  return segOffset(segIdx.value) + Math.min(Math.max(0, nowMs.value - s.start_ms), s.end_ms - s.start_ms)
+})
+function segIndexOf(ms: number) {
+  const i = segs.value.findIndex(s => ms >= s.start_ms && ms < s.end_ms)
+  return i < 0 ? segIdx.value : i
+}
+/** Lompat ke posisi di clip hasil (ms) → potongan + posisi di video sumber. */
+function seekClip(ms: number) {
+  let rest = Math.max(0, ms)
+  for (let i = 0; i < segs.value.length; i++) {
+    const s = segs.value[i]!
+    const len = s.end_ms - s.start_ms
+    if (rest < len || i === segs.value.length - 1) { segIdx.value = i; seek(s.start_ms + Math.min(rest, len - 1)); return }
+    rest -= len
+  }
+}
+function moveSeg(i: number, d: number) {
+  const next = [...draft.segments]
+  const j = i + d
+  if (j < 0 || j >= next.length) return
+  ;[next[i], next[j]] = [next[j], next[i]]
+  draft.segments = next
+}
+function removeSeg(i: number) { draft.segments = draft.segments.filter((_: any, k: number) => k !== i) }
 const showTranslation = computed(() => draft.caption_language === 'id' && !!clip.value?.has_translation)
 const translation = computed<any[]>(() => clip.value?.translation ?? [])
-const clipWords = computed(() => (showTranslation.value ? translation.value : words.value).filter(inClip).map(w => ({ ...w, w: textOf(w) })))
+const showDub = computed(() => draft.caption_language === 'dub' && !!draft.dub_enabled && clip.value?.dub?.status === 'done')
+/** Caption dubbing; geser lokal saat posisi mulai dubbing diubah (dihitung ulang server setelah disimpan). */
+const dubWords = computed<any[]>(() => {
+  const delta = (draft.dub_offset_ms ?? 0) - (clip.value?.dub?.offset_ms ?? 0)
+  return (clip.value?.dub_captions ?? []).map((w: any) => ({ ...w, s: w.s + delta, e: w.e + delta }))
+})
+const clipWords = computed(() => (showDub.value ? dubWords.value : (showTranslation.value ? translation.value : words.value).filter(inClip)).map(w => ({ ...w, w: textOf(w) })))
 const ctxStart = computed(() => Math.max(0, Math.min(words.value[0]?.s ?? 0, draft.start_ms) - 500))
 const ctxEnd = computed(() => Math.max(words.value.at(-1)?.e ?? 0, draft.end_ms) + 500)
 const fitMode = computed(() => draft.crop?.mode === 'fit')
-const durationMs = computed(() => (draft.end_ms ?? 0) - (draft.start_ms ?? 0))
+const durationMs = computed(() => segs.value.reduce((n, s) => n + s.end_ms - s.start_ms, 0))
 
 const dirty = computed(() => {
   if (!clip.value) return false
   const tags = parseTags(draft.hashtagsText)
   return draft.start_ms !== clip.value.start_ms || draft.end_ms !== clip.value.end_ms
+    || (merged.value && JSON.stringify(draft.segments) !== JSON.stringify(clip.value.segments))
     || draft.caption_template !== clip.value.caption_template
     || JSON.stringify(draft.caption_style) !== JSON.stringify(clip.value.caption_style)
     || JSON.stringify(draft.crop) !== JSON.stringify(clip.value.crop)
@@ -72,6 +115,8 @@ const dirty = computed(() => {
     || draft.music_volume !== clip.value.music_volume || draft.source_volume !== clip.value.source_volume
     || draft.music_offset_ms !== clip.value.music_offset_ms
     || !!draft.channel_watermark !== !!clip.value.channel_watermark
+    || !!draft.dub_enabled !== !!clip.value.dub?.enabled || draft.dub_offset_ms !== clip.value.dub?.offset_ms
+    || draft.dub_source_volume !== clip.value.dub?.source_volume
     || Object.keys(draft.caption_overrides).length > 0
     || (draft.title ?? '') !== (clip.value.title ?? '') || (draft.description ?? '') !== (clip.value.description ?? '')
     || JSON.stringify(tags) !== JSON.stringify(clip.value.hashtags)
@@ -91,6 +136,8 @@ async function save(silent = false) {
       description: draft.description || null, hashtags: parseTags(draft.hashtagsText),
     }
     if (Object.keys(draft.caption_overrides).length) body.caption_overrides = draft.caption_overrides
+    if (merged.value) { body.segments = draft.segments; delete body.start_ms; delete body.end_ms }
+    if (clip.value.dub?.status === 'done') Object.assign(body, { dub_enabled: !!draft.dub_enabled, dub_offset_ms: draft.dub_offset_ms, dub_source_volume: draft.dub_source_volume })
     clip.value = (await api<any>(`/clips/${clip.value.id}`, { method: 'PATCH', body })).data
     resetDraft(clip.value)
     if (!silent) toast.success('Perubahan disimpan', 'Preview clip dirender ulang di latar belakang.')
@@ -106,7 +153,11 @@ function tick() {
   const v = video.value
   if (v) {
     nowMs.value = v.currentTime * 1000
-    if (nowMs.value >= draft.end_ms) { v.pause(); v.currentTime = draft.start_ms / 1000; nowMs.value = draft.start_ms }
+    const s = segs.value[segIdx.value] ?? segs.value[0]!
+    if (nowMs.value >= s.end_ms) {
+      if (segIdx.value < segs.value.length - 1) { segIdx.value++; v.currentTime = segs.value[segIdx.value]!.start_ms / 1000 }
+      else { v.pause(); segIdx.value = 0; v.currentTime = segs.value[0]!.start_ms / 1000; nowMs.value = segs.value[0]!.start_ms }
+    }
   }
   if (playing.value) raf = requestAnimationFrame(tick)
 }
@@ -114,7 +165,10 @@ function toggle() {
   const v = video.value
   if (!v) return
   if (v.paused) {
-    if (nowMs.value < draft.start_ms || nowMs.value >= draft.end_ms - 50) v.currentTime = draft.start_ms / 1000
+    if (merged.value) {
+      const s = segs.value[segIdx.value]!
+      if (nowMs.value < s.start_ms || nowMs.value >= s.end_ms - 50) { segIdx.value = 0; v.currentTime = segs.value[0]!.start_ms / 1000 }
+    } else if (nowMs.value < draft.start_ms || nowMs.value >= draft.end_ms - 50) v.currentTime = draft.start_ms / 1000
     v.play()
   } else v.pause()
 }
@@ -122,7 +176,7 @@ function seek(ms: number) {
   if (video.value) video.value.currentTime = ms / 1000
   nowMs.value = ms
 }
-function onMeta() { seek(draft.start_ms) }
+function onMeta() { segIdx.value = 0; seek(segs.value[0]!.start_ms) }
 function onKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement)?.closest('input,textarea,select')) return
   if (e.code === 'Space') { e.preventDefault(); toggle() }
@@ -130,12 +184,15 @@ function onKey(e: KeyboardEvent) {
 watch(playing, p => { if (p) raf = requestAnimationFrame(tick) })
 
 // ───────── trim (snap ke batas kata, FR-AI-03) ─────────
+const MAX_MS = 180000 // setiap clip maksimal 3 menit
 function setStart(w: any) {
   if (draft.end_ms - w.s < 5000) return toast.error('Clip terlalu pendek', 'Durasi minimal 5 detik.')
+  if (draft.end_ms - w.s > MAX_MS) return toast.error('Clip terlalu panjang', 'Durasi maksimal 3 menit.')
   draft.start_ms = Math.max(0, w.s - 120); seek(draft.start_ms)
 }
 function setEnd(w: any) {
   if (w.e - draft.start_ms < 5000) return toast.error('Clip terlalu pendek', 'Durasi minimal 5 detik.')
+  if (w.e - draft.start_ms > MAX_MS) return toast.error('Clip terlalu panjang', 'Durasi maksimal 3 menit.')
   draft.end_ms = w.e + 250
 }
 const pct = (ms: number) => ((ms - ctxStart.value) / (ctxEnd.value - ctxStart.value)) * 100
@@ -147,9 +204,9 @@ function dragHandle(which: 'start' | 'end', e: PointerEvent) {
   const move = (ev: PointerEvent) => {
     const ms = ctxStart.value + ((ev.clientX - rect.left) / rect.width) * (ctxEnd.value - ctxStart.value)
     if (which === 'start') {
-      const w = nearest(ms, 's'); if (w && draft.end_ms - w.s >= 5000) draft.start_ms = Math.max(0, w.s - 120)
+      const w = nearest(ms, 's'); if (w && draft.end_ms - w.s >= 5000 && draft.end_ms - w.s <= MAX_MS) draft.start_ms = Math.max(0, w.s - 120)
     } else {
-      const w = nearest(ms, 'e'); if (w && w.e - draft.start_ms >= 5000) draft.end_ms = w.e + 250
+      const w = nearest(ms, 'e'); if (w && w.e - draft.start_ms >= 5000 && w.e - draft.start_ms <= MAX_MS) draft.end_ms = w.e + 250
     }
   }
   const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); seek(draft.start_ms) }
@@ -184,7 +241,7 @@ onMounted(() => music.load().catch(() => {}))
 /** Posisi lagu (detik) untuk waktu video ms: offset + jarak dari awal clip, berputar seperti di render. */
 function musicPos(ms: number) {
   const dur = track.value?.duration_sec || 1
-  return (((draft.music_offset_ms || 0) + Math.max(0, ms - draft.start_ms)) / 1000) % dur
+  return (((draft.music_offset_ms || 0) + (merged.value ? clipNow.value : Math.max(0, ms - draft.start_ms))) / 1000) % dur
 }
 function syncBgm() {
   const a = bgm.value
@@ -196,8 +253,7 @@ function syncBgm() {
 }
 watch([playing, () => draft.music_track_id, () => draft.music_offset_ms], () => nextTick(syncBgm))
 watch(() => draft.music_volume, v => { if (bgm.value) bgm.value.volume = (v ?? 25) / 100 })
-watch(() => draft.source_volume, v => { if (video.value) video.value.volume = (v ?? 100) / 100 }, { immediate: true })
-watch(video, v => { if (v) v.volume = (draft.source_volume ?? 100) / 100 })
+watch(video, v => { if (v) nextTick(syncDub) })
 
 async function pickMusicFile(e: any) {
   const f = e.target.files?.[0]
@@ -209,6 +265,90 @@ async function pickMusicFile(e: any) {
     toast.success('Backsound ditambahkan', `${t.name} dipasang di clip ini. Simpan untuk merender ulang.`)
   } catch (err: any) { toast.error('Gagal mengunggah backsound', err.message) }
 }
+
+// ───────── dubbing (rekaman kreator) ─────────
+const DUB_LANGS = [
+  { k: 'auto', t: 'Deteksi otomatis' }, { k: 'id', t: 'Indonesia' }, { k: 'en', t: 'Inggris' }, { k: 'ms', t: 'Melayu' },
+  { k: 'ar', t: 'Arab' }, { k: 'ja', t: 'Jepang' }, { k: 'ko', t: 'Korea' }, { k: 'zh', t: 'Mandarin' }, { k: 'es', t: 'Spanyol' },
+  { k: 'fr', t: 'Prancis' }, { k: 'de', t: 'Jerman' }, { k: 'pt', t: 'Portugis' },
+]
+const langName = (k?: string | null) => DUB_LANGS.find(l => l.k === k)?.t ?? (k || 'Bahasa tidak dikenal')
+const dubInput = ref<HTMLInputElement>()
+const dubAudio = ref<HTMLAudioElement>()
+const dubLanguage = ref('auto')
+const dubUploading = ref(false)
+const dubOverflow = computed(() => (clip.value?.dub?.duration_ms ?? 0) + (draft.dub_offset_ms ?? 0) - durationMs.value)
+
+async function pollDub() {
+  for (let i = 0; i < 150 && clip.value.dub.status === 'processing'; i++) {
+    await new Promise(r => setTimeout(r, 2000))
+    clip.value = (await api<any>(`/clips/${clip.value.id}`)).data
+  }
+  resetDraft(clip.value)
+  if (clip.value.dub.status === 'done') toast.success('Dubbing siap', clip.value.dub.translated ? 'Caption memakai terjemahan dari rekamanmu. Preview dirender ulang.' : 'Caption mengikuti rekamanmu. Preview dirender ulang.')
+  else if (clip.value.dub.status === 'failed') toast.error('Dubbing gagal', clip.value.dub.error)
+}
+async function uploadDub(e: any) {
+  const f = e.target.files?.[0]
+  e.target.value = ''
+  if (!f || !(await save(true))) return
+  const fd = new FormData()
+  fd.append('file', f)
+  fd.append('language', dubLanguage.value)
+  dubUploading.value = true
+  try {
+    clip.value = (await api<any>(`/clips/${clip.value.id}/dub`, { method: 'POST', body: fd })).data
+  } catch (err: any) {
+    toast.error('Gagal mengunggah dubbing', err.message)
+    return
+  } finally { dubUploading.value = false }
+  await pollDub()
+}
+async function removeDub() {
+  if (!confirm('Hapus rekaman dubbing? Clip kembali memakai suara dan caption asli.')) return
+  try {
+    clip.value = (await api<any>(`/clips/${clip.value.id}/dub`, { method: 'DELETE' })).data
+    resetDraft(clip.value)
+    toast.success('Dubbing dihapus')
+  } catch (err: any) { toast.error('Gagal menghapus dubbing', err.message) }
+}
+/** Pratinjau: rekaman diputar mengikuti posisi clip, suara asli dikecilkan. */
+function syncDub() {
+  const a = dubAudio.value
+  const on = !!draft.dub_enabled && clip.value?.dub?.status === 'done'
+  if (video.value) video.value.volume = ((draft.source_volume ?? 100) / 100) * (on ? (draft.dub_source_volume ?? 15) / 100 : 1)
+  if (!a) return
+  const pos = (clipNow.value - (draft.dub_offset_ms ?? 0)) / 1000
+  const inside = on && pos >= 0 && pos < (clip.value.dub.duration_ms ?? 0) / 1000
+  if (!inside) { if (!a.paused) a.pause(); return }
+  if (Math.abs(a.currentTime - pos) > 0.25) a.currentTime = pos
+  if (playing.value && a.paused) a.play().catch(() => {})
+  if (!playing.value && !a.paused) a.pause()
+}
+watch([clipNow, playing, () => draft.dub_enabled, () => draft.dub_offset_ms, () => draft.dub_source_volume, () => draft.source_volume], syncDub)
+onMounted(() => { if (clip.value?.dub?.status === 'processing') pollDub() })
+
+// ───────── ringkasan grup sidebar ─────────
+const TEMPLATE_NAMES: Record<string, string> = TEMPLATE_LABELS as any
+const langOptions = computed(() => [
+  { k: 'source', t: 'Asli' },
+  ...(clip.value?.has_translation ? [{ k: 'id', t: 'Indonesia' }] : []),
+  ...(clip.value?.dub?.status === 'done' && draft.dub_enabled ? [{ k: 'dub', t: 'Dubbing' }] : []),
+])
+const insightSummary = computed(() => clip.value?.merged ? 'Clip gabungan' : clip.value?.manual ? 'Dipilih manual' : `Skor ${clip.value?.viral_score} · ${clip.value?.score_label}`)
+const captionSummary = computed(() => [TEMPLATE_NAMES[draft.caption_template] ?? draft.caption_template,
+  ({ top: 'Atas', middle: 'Tengah', bottom: 'Bawah' } as any)[draft.caption_style?.position || 'bottom'],
+  langOptions.value.find(l => l.k === draft.caption_language)?.t].filter(Boolean).join(' · '))
+const dubSummary = computed(() => {
+  const d = clip.value?.dub
+  if (!d?.status) return 'Belum ada rekaman'
+  if (d.status === 'processing') return 'Sedang diproses…'
+  if (d.status === 'failed') return 'Gagal diproses'
+  return draft.dub_enabled ? `Aktif · ${langName(d.language)}${d.translated ? ' → Indonesia' : ''}` : 'Ada rekaman · tidak dipakai'
+})
+const audioSummary = computed(() => `${track.value ? track.value.name : 'Tanpa backsound'} · suara asli ${draft.source_volume ?? 100}%`)
+const markSummary = computed(() => [clip.value?.source ? `Sumber ${draft.source_credit ? 'tampil' : 'tersembunyi'}` : null,
+  `Channel ${draft.channel_watermark ? 'tampil' : 'mati'}`].filter(Boolean).join(' · '))
 
 // ───────── terjemahan caption ─────────
 async function translate() {
@@ -302,10 +442,11 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
                 w.c < 0.65 && !draft.caption_overrides[w.i] ? 'underline decoration-dashed decoration-warning underline-offset-4' : '',
               ]"
               :title="w.c < 0.65 ? 'Confidence rendah: cek ejaannya (klik dua kali untuk edit)' : 'Klik dua kali untuk edit teks caption'"
-              @click="seek(w.s)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
+              @click="segIdx = segIndexOf(w.s); seek(w.s)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
           </template>
         </div>
-        <div class="border-t border-line p-3 flex flex-col gap-2">
+        <div v-if="merged" class="border-t border-line p-3 hint text-xs">Transkrip berisi ucapan dari semua potongan, sesuai urutan tayang.</div>
+        <div v-else class="border-t border-line p-3 flex flex-col gap-2">
           <p class="hint text-xs">Kata terakhir yang diklik jadi acuan:</p>
           <div class="flex gap-2">
             <button class="btn btn-sm flex-1" @click="setStart(words.find(w => w.s >= nowMs - 5) || words[0])">Mulai di sini</button>
@@ -339,11 +480,33 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
         <div class="w-full max-w-[560px] flex flex-col gap-3">
           <div class="flex items-center gap-3">
             <button class="btn btn-sm !px-2.5" :aria-label="playing ? 'Jeda' : 'Putar'" @click="toggle"><Pause v-if="playing" /><Play v-else /></button>
-            <span class="mono text-[13px]">{{ timecode(Math.max(0, nowMs - draft.start_ms), true) }} / {{ timecode(durationMs, true) }}</span>
+            <span class="mono text-[13px]">{{ timecode(clipNow, true) }} / {{ timecode(durationMs, true) }}</span>
             <span class="hidden lg:inline hint text-xs ml-auto"><span class="kbd">Spasi</span> putar/jeda</span>
           </div>
+          <!-- clip gabungan: strip potongan proporsional + daftar urutan -->
+          <template v-if="merged">
+            <div class="relative flex h-10 gap-0.5 rounded-md overflow-hidden border border-line bg-surface" role="group" aria-label="Potongan clip">
+              <button v-for="(s, i) in segs" :key="i + '-' + s.start_ms" class="relative h-full text-[11px] font-semibold mono transition-colors"
+                :style="{ flexGrow: s.end_ms - s.start_ms, flexBasis: 0 }"
+                :class="i === segIdx ? 'bg-accent text-accent-fg' : 'bg-accent-soft text-fg hover:bg-accent/40'"
+                :aria-label="`Putar potongan ${i + 1}`" @click="seekClip(segOffset(i))">{{ i + 1 }}</button>
+              <div class="absolute inset-y-0 w-0.5 bg-info pointer-events-none" :style="{ left: (clipNow / Math.max(1, durationMs) * 100) + '%' }" />
+            </div>
+            <ol class="flex flex-col gap-1.5">
+              <li v-for="(s, i) in segs" :key="'l' + i + s.start_ms" class="flex items-center gap-2 rounded-md border px-2 py-1.5 text-[13px]"
+                :class="i === segIdx ? 'border-accent' : 'border-line'">
+                <span class="size-6 shrink-0 rounded-full bg-accent text-accent-fg grid place-items-center text-[11px] font-bold mono">{{ i + 1 }}</span>
+                <button class="flex-1 text-left mono text-xs text-muted hover:text-fg" @click="seekClip(segOffset(i))">
+                  {{ timecode(s.start_ms) }} → {{ timecode(s.end_ms) }} · <span class="text-fg">{{ timecode(s.end_ms - s.start_ms) }}</span></button>
+                <button class="btn btn-ghost btn-sm !px-1.5 !h-8" :disabled="i === 0" aria-label="Naikkan" @click="moveSeg(i, -1)"><ArrowUp /></button>
+                <button class="btn btn-ghost btn-sm !px-1.5 !h-8" :disabled="i === segs.length - 1" aria-label="Turunkan" @click="moveSeg(i, 1)"><ArrowDown /></button>
+                <button class="btn btn-ghost btn-sm !px-1.5 !h-8" :disabled="segs.length <= 2" aria-label="Hapus potongan" @click="removeSeg(i)"><Trash2 /></button>
+              </li>
+            </ol>
+            <p class="hint text-xs flex items-center gap-1.5"><Layers class="size-3.5" />Clip gabungan · {{ segs.length }} potongan · simpan untuk merender ulang</p>
+          </template>
           <!-- timeline trim: handle volt, playhead ice -->
-          <div ref="timeline" class="relative h-10 rounded-md bg-surface border border-line cursor-pointer select-none" @click="scrub">
+          <div v-else ref="timeline" class="relative h-10 rounded-md bg-surface border border-line cursor-pointer select-none" @click="scrub">
             <div v-for="w in words" :key="'t' + w.i" class="absolute top-1/2 -translate-y-1/2 h-3 rounded-full"
               :style="{ left: pct(w.s) + '%', width: Math.max(0.15, pct(w.e) - pct(w.s)) + '%', background: inClip(w) ? 'var(--accent)' : 'var(--border-strong)', opacity: inClip(w) ? .85 : 1 }" />
             <div class="absolute inset-y-0 border-y-2 border-accent pointer-events-none rounded-sm"
@@ -353,14 +516,13 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
               :aria-label="h === 'start' ? 'Geser awal clip' : 'Geser akhir clip'" @pointerdown.stop.prevent="dragHandle(h, $event)" @click.stop />
             <div class="absolute inset-y-[-6px] w-0.5 bg-info pointer-events-none" :style="{ left: pct(nowMs) + '%' }" />
           </div>
-          <p class="hint text-xs mono">{{ timecode(draft.start_ms, true) }} → {{ timecode(draft.end_ms, true) }} · handle menempel ke awal/akhir kalimat</p>
+          <p v-if="!merged" class="hint text-xs mono">{{ timecode(draft.start_ms, true) }} → {{ timecode(draft.end_ms, true) }} · handle menempel ke awal/akhir kalimat</p>
         </div>
       </section>
 
       <!-- properti -->
       <aside class="order-3 lg:order-none lg:border-l border-line lg:overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-        <div class="p-4 flex flex-col gap-3 border-b border-line">
-          <div class="flex items-center justify-between"><h2 class="eyebrow">Kenapa clip ini</h2><span v-if="clip.manual" class="chip">Manual</span><ScoreBadge v-else :score="clip.viral_score" /></div>
+        <EditorSection id="insight" title="Kenapa clip ini" :icon="Sparkles" :summary="insightSummary">
           <p class="text-[13px] leading-5">{{ clip.reason }}</p>
           <ul class="flex flex-col gap-1.5">
             <li v-for="q in qualityChecks" :key="q.code" class="flex gap-2 items-start text-[13px] leading-5">
@@ -369,14 +531,13 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
             </li>
           </ul>
           <p v-if="lowConf" class="hint text-xs">{{ lowConf }} kata bergaris putus-putus kuning: confidence transkrip rendah, cek ejaannya.</p>
-        </div>
+        </EditorSection>
 
-        <div class="p-4 flex flex-col gap-3 border-b border-line">
-          <h2 class="eyebrow">Caption</h2>
+        <EditorSection id="caption" title="Caption" :icon="Captions" :summary="captionSummary" default-open>
           <div class="field">
             <span class="label">Bahasa caption</span>
-            <div v-if="clip.has_translation" class="grid grid-cols-2 gap-2">
-              <button v-for="l in [{ k: 'source', t: 'Asli' }, { k: 'id', t: 'Indonesia' }]" :key="l.k"
+            <div v-if="langOptions.length > 1" class="grid gap-2" :class="langOptions.length > 2 ? 'grid-cols-3' : 'grid-cols-2'">
+              <button v-for="l in langOptions" :key="l.k"
                 class="h-8 rounded-md border text-[13px] font-semibold"
                 :class="draft.caption_language === l.k ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
                 @click="draft.caption_language = l.k">{{ l.t }}</button>
@@ -418,6 +579,65 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
             <input type="checkbox" class="accent-[var(--accent)] size-4" :checked="!!draft.caption_style?.uppercase"
               @change="(e: any) => draft.caption_style = { ...draft.caption_style, uppercase: e.target.checked }">Huruf kapital semua
           </label>
+        </EditorSection>
+
+        <EditorSection id="dub" title="Dubbing" :icon="Mic" :summary="dubSummary" :badge="clip.dub.status === 'processing' ? 'proses' : undefined">
+          <audio v-if="clip.dub.url" ref="dubAudio" :src="clip.dub.url" preload="auto" class="hidden" />
+          <p v-if="!clip.dub.status" class="text-[13px] leading-5">Unggah rekaman suaramu sendiri. Rekaman ditranskripsi otomatis untuk caption, dan
+            diterjemahkan ke Bahasa Indonesia bila berbahasa lain.</p>
+
+          <div v-if="clip.dub.status === 'processing' || dubUploading" class="rounded-md border border-line p-3 flex items-center gap-3" role="status">
+            <span class="size-4 rounded-full border-2 border-accent border-t-transparent animate-spin shrink-0" />
+            <span class="text-[13px] leading-5">{{ dubUploading ? 'Mengunggah rekaman…' : 'Mentranskripsi & menerjemahkan rekaman…' }}</span>
+          </div>
+
+          <template v-else-if="clip.dub.status === 'done'">
+            <div class="rounded-md border border-line p-3 flex flex-col gap-1">
+              <p class="text-[13px] font-semibold truncate flex items-center gap-2"><FileAudio class="size-4 shrink-0 text-muted" />{{ clip.dub.name }}</p>
+              <p class="hint text-xs">{{ timecode(clip.dub.duration_ms) }} · {{ langName(clip.dub.language) }}{{ clip.dub.translated ? ' → diterjemahkan ke Indonesia' : '' }}</p>
+              <p v-if="clip.dub.error" class="text-xs text-warning">{{ clip.dub.error }}</p>
+            </div>
+            <label class="flex items-center gap-2 text-[13px]">
+              <input v-model="draft.dub_enabled" type="checkbox" class="accent-[var(--accent)] size-4">Pakai dubbing di clip ini
+            </label>
+            <template v-if="draft.dub_enabled">
+              <label class="field"><span class="label flex justify-between">Mulai dubbing di <span class="mono text-muted">{{ timecode(draft.dub_offset_ms || 0, true) }}</span></span>
+                <input v-model.number="draft.dub_offset_ms" type="range" min="0" :max="Math.max(0, durationMs - 1000)" step="100" class="accent-[var(--accent)]"></label>
+              <label class="field"><span class="label flex justify-between">Suara asli saat dubbing <span class="mono text-muted">{{ draft.dub_source_volume }}%</span></span>
+                <input v-model.number="draft.dub_source_volume" type="range" min="0" max="100" step="5" class="accent-[var(--accent)]"></label>
+              <p v-if="dubOverflow > 0" class="text-xs text-warning">Rekaman {{ timecode(dubOverflow) }} lebih panjang dari clip; sisanya terpotong.</p>
+              <div v-if="dubWords.length" class="field">
+                <span class="label">Teks dubbing{{ clip.dub.translated ? ' (terjemahan)' : '' }}</span>
+                <p class="text-[14px] leading-7 rounded-md border border-line p-2 max-h-40 overflow-y-auto">
+                  <template v-for="w in dubWords" :key="w.i">
+                    <input v-if="editing === w.i" v-model="editText" class="input !h-7 !w-28 !px-1.5 text-sm" autofocus
+                      @keydown.enter="commitEdit(w)" @keydown.esc="editing = null" @blur="commitEdit(w)">
+                    <span v-else class="rounded px-px cursor-pointer hover:bg-soft"
+                      :class="nowMs >= w.s && nowMs <= w.e ? 'underline decoration-info decoration-2 underline-offset-4' : ''"
+                      title="Klik dua kali untuk mengoreksi" @click="segIdx = segIndexOf(w.s); seek(w.s)" @dblclick="startEdit(w)">{{ textOf(w) }}</span>{{ ' ' }}
+                  </template>
+                </p>
+                <details v-if="clip.dub_original" class="hint text-xs"><summary class="cursor-pointer">Teks asli rekaman</summary><p class="mt-1 leading-5">{{ clip.dub_original }}</p></details>
+              </div>
+            </template>
+          </template>
+          <p v-else-if="clip.dub.status === 'failed'" class="text-xs text-danger" role="alert">{{ clip.dub.error }}</p>
+
+          <div v-if="clip.dub.status !== 'processing' && !dubUploading" class="flex flex-col gap-2">
+            <label v-if="clip.dub.status !== 'done'" class="field"><span class="label">Bahasa rekaman</span>
+              <select v-model="dubLanguage" class="input">
+                <option v-for="l in DUB_LANGS" :key="l.k" :value="l.k">{{ l.t }}</option>
+              </select></label>
+            <div class="flex gap-2">
+              <button class="btn btn-sm flex-1" @click="dubInput?.click()"><Upload class="size-4" />{{ clip.dub.status === 'done' ? 'Ganti rekaman' : 'Unggah rekaman' }}</button>
+              <button v-if="clip.dub.status" class="btn btn-ghost btn-sm !px-2.5" aria-label="Hapus dubbing" @click="removeDub"><Trash2 class="size-4" /></button>
+            </div>
+            <input ref="dubInput" type="file" class="hidden" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.webm,.mp4" @change="uploadDub">
+            <p class="hint text-xs">MP3, M4A, WAV, OGG, WEBM · maks 50 MB. Bisa rekam pakai aplikasi perekam suara di HP.</p>
+          </div>
+        </EditorSection>
+
+        <EditorSection id="frame" title="Bingkai" :icon="Crop" :summary="fitMode ? 'Seluruh frame' : 'Isi layar'">
           <div class="field">
             <span class="label">Bingkai</span>
             <div class="grid grid-cols-2 gap-2">
@@ -433,10 +653,9 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
               @input="(e: any) => draft.crop = { ...draft.crop, x: +e.target.value, mode: 'manual' }">
             <span class="hint text-xs">Deteksi wajah belum aktif; geser untuk memusatkan pembicara.</span>
           </label>
-        </div>
+        </EditorSection>
 
-        <div class="p-4 flex flex-col gap-3 border-b border-line">
-          <h2 class="eyebrow">Backsound</h2>
+        <EditorSection id="audio" title="Audio & backsound" :icon="Music" :summary="audioSummary">
           <audio v-if="track?.url" ref="bgm" :src="track.url" loop preload="auto" class="hidden" />
           <div class="flex gap-2">
             <select v-model="draft.music_track_id" class="input flex-1 min-w-0" aria-label="Pilih backsound">
@@ -457,20 +676,18 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           <label class="field"><span class="label flex justify-between">Volume suara asli <span class="mono text-muted">{{ draft.source_volume }}%</span></span>
             <input v-model.number="draft.source_volume" type="range" min="0" max="100" step="5" class="accent-[var(--accent)]"></label>
           <p class="hint text-xs"><Music class="size-3 inline -mt-0.5" /> Opsional. Pakai musik yang kamu punya hak pakainya (mis. YouTube Audio Library) supaya clip tidak kena klaim hak cipta.</p>
-        </div>
+        </EditorSection>
 
-        <div v-if="clip.source" class="p-4 flex flex-col gap-3 border-b border-line">
-          <h2 class="eyebrow">Sumber video</h2>
+        <EditorSection id="marks" title="Watermark & sumber" :icon="Stamp" :summary="markSummary">
+          <template v-if="clip.source">
           <p class="text-[13px] leading-5">Dari <b>{{ clip.source.owner }}</b> ·
             <a :href="clip.source.url" target="_blank" rel="noopener" class="underline break-all">{{ clip.source.url }}</a></p>
           <label class="flex items-center gap-2 text-[13px]">
             <input v-model="draft.source_credit" type="checkbox" class="accent-[var(--accent)] size-4">Tampilkan watermark sumber di video
           </label>
           <p class="hint text-xs">Watermark bisa dimatikan. Kredit di deskripsi tetap ada: <span class="mono">{{ clip.source.line }}</span></p>
-        </div>
-
-        <div class="p-4 flex flex-col gap-2 border-b border-line">
-          <h2 class="eyebrow">Watermark channel</h2>
+          </template>
+          <span class="label mt-1">Watermark channel</span>
           <label class="flex items-center gap-2 text-[13px]" :class="workspace?.watermark_text ? '' : 'opacity-60'">
             <input v-model="draft.channel_watermark" type="checkbox" class="accent-[var(--accent)] size-4" :disabled="!workspace?.watermark_text">
             Tampilkan <b class="mono">{{ workspace?.watermark_text || '@channel' }}</b> di video
@@ -480,10 +697,9 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
             <template v-else>Belum ada teks watermark. Atur di </template>
             <NuxtLink to="/app/settings#watermark" class="underline">Pengaturan</NuxtLink>.
           </p>
-        </div>
+        </EditorSection>
 
-        <div class="p-4 flex flex-col gap-3">
-          <h2 class="eyebrow">Metadata YouTube</h2>
+        <EditorSection id="meta" title="Metadata YouTube" :icon="Youtube" :summary="draft.title || 'Judul belum diisi'">
           <label class="field"><span class="label">Judul</span>
             <input v-model="draft.title" class="input" maxlength="100">
             <span class="hint text-xs flex justify-between"><span>Sebut topik clip-nya secara spesifik.</span><span class="mono">{{ (draft.title || '').length }}/100</span></span>
@@ -497,13 +713,16 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
               :class="draft.title === o.title ? 'border-accent' : ''" @click="draft.title = o.title">
               <span class="eyebrow !text-[10px] block">{{ o.style }}</span>{{ o.title }}</button>
           </div>
-          <label class="field"><span class="label">Deskripsi</span><textarea v-model="draft.description" class="input" rows="4" />
+          <TitleReferences :clip="clip" v-model="draft.title" :tags="draft.hashtagsText" @tag="t => draft.hashtagsText = `${draft.hashtagsText || ''} ${t}`.trim()" />
+          <label class="field"><span class="label">Deskripsi</span><textarea v-model="draft.description" class="input" rows="6" />
             <span v-if="clip.source" class="hint text-xs">Kredit video asli selalu ditambahkan otomatis saat disimpan dan saat publish.</span></label>
+          <DescriptionTemplatePicker :vars="templateVars(clip, draft.title, draft.hashtagsText)" :current="draft.description" :credit="clip.template_vars?.sumber"
+            @apply="t => draft.description = t" />
           <label class="field"><span class="label">Hashtag</span><input v-model="draft.hashtagsText" class="input" placeholder="#Shorts #investasi">
             <span class="hint text-xs">3–5 hashtag, wajib #Shorts.</span></label>
           <ul v-if="!dirty && clip.hashtag_issues.length"><li v-for="i in clip.hashtag_issues" :key="i.code" class="hint hint-error text-xs">{{ i.message }}</li></ul>
           <button class="btn btn-ghost btn-sm self-start" @click="downloadSrt"><FileText />Download SRT</button>
-        </div>
+        </EditorSection>
       </aside>
     </div>
 

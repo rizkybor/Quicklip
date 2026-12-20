@@ -45,6 +45,7 @@ async function start() {
     toast.error('Tidak bisa memulai', e.message)
   } finally { busy.value = false }
 }
+const DURATIONS = [{ k: '15-30', l: '15–30 dtk' }, { k: '30-60', l: '30–60 dtk' }, { k: '60-90', l: '60–90 dtk' }, { k: '90-180', l: '1:30–3:00' }]
 </script>
 
 <template>
@@ -110,13 +111,14 @@ async function start() {
       <template v-if="!manual">
       <fieldset class="field">
         <legend class="label mb-1.5">Durasi target clip</legend>
-        <div class="grid grid-cols-3 gap-2">
-          <label v-for="d in ['15-30', '30-60', '60-90']" :key="d"
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <label v-for="d in DURATIONS" :key="d.k"
             class="h-10 rounded-md border grid place-items-center text-sm font-semibold cursor-pointer transition-colors"
-            :class="form.duration === d ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'">
-            <input v-model="form.duration" type="radio" :value="d" class="sr-only">{{ d }} dtk
+            :class="form.duration === d.k ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'">
+            <input v-model="form.duration" type="radio" :value="d.k" class="sr-only">{{ d.l }}
           </label>
         </div>
+        <span class="hint text-xs mt-1">Setiap clip maksimal 3 menit (batas YouTube Shorts).</span>
       </fieldset>
 
       <div class="grid grid-cols-2 gap-3">

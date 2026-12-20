@@ -2,11 +2,12 @@
 
 namespace App\Http\Resources;
 
+use App\Models\SourceVideo;
 use App\Services\Media;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\SourceVideo */
+/** @mixin SourceVideo */
 class VideoResource extends JsonResource
 {
     public function toArray(Request $request): array
@@ -30,6 +31,9 @@ class VideoResource extends JsonResource
             'expires_at' => $this->expires_at,
             'created_at' => $this->created_at,
             'clips_count' => $this->whenCounted('clips'),
+            'niche' => $this->niche,
+            'niche_status' => $this->niche_status,
+            'niche_error' => $this->niche_error,
             'latest_job' => new JobResource($this->whenLoaded('latestJob')),
         ];
     }

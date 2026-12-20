@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\ImportController;
+use App\Models\Clip;
+use App\Models\MusicTrack;
 use App\Models\SourceVideo;
 use App\Services\Media;
 use App\Services\Pipeline;
@@ -48,6 +50,16 @@ class YoutubeImportTest extends TestCase
             public function dispatchTranslate($clip): void
             {
                 $this->log[] = ['translate', $clip->id];
+            }
+
+            public function dispatchDub($clip): void
+            {
+                $this->log[] = ['dub', $clip->id];
+            }
+
+            public function dispatchNiche($video, string $mode): void
+            {
+                $this->log[] = ['niche', $video->id, $mode];
             }
         });
     }
@@ -266,6 +278,203 @@ class YoutubeImportTest extends TestCase
             ->assertJsonPath('data.translation_error', 'Kredensial Claude belum ada.')->assertJsonPath('data.words.1.w', 'gemilang!');
     }
 
+    public function test_niche_analysis_gives_title_references_and_template_variables(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '15-30', 'max_clips' => 3, 'content_type' => 'sports'], $auth)
+            ->assertStatus(202)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'transcript', 'language' => 'fr', 'words' => [
+            ['w' => 'But', 's' => 0, 'e' => 400, 'sp' => 0], ['w' => 'de', 's' => 400, 'e' => 600, 'sp' => 0], ['w' => 'Dembélé', 's' => 600, 'e' => 1200, 'sp' => 0],
+        ]], $this->worker())->assertOk();
+        $clipId = $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [[
+            'start_ms' => 0, 'end_ms' => 6000, 'viral_score' => 80, 'hook' => 'But de Dembélé', 'title' => 'Gol Dembélé',
+            'description' => 'Dembélé membuka skor.', 'hashtags' => ['#psg'],
+        ]]], $this->worker())->assertOk()->json('clips.0.id');
+
+        // belum selesai diproses → ditolak
+        $this->postJson("/api/videos/{$videoId}/niche", ['mode' => 'ai'], $auth)->assertStatus(409);
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+
+        $this->postJson("/api/videos/{$videoId}/niche", ['mode' => 'bogus'], $auth)->assertStatus(422);
+        $this->postJson("/api/videos/{$videoId}/niche", ['mode' => 'ai'], $auth)->assertOk()->assertJsonPath('data.niche_status', 'pending');
+        $this->postJson("/api/videos/{$videoId}/niche", ['mode' => 'ai'], $auth)->assertStatus(409);
+        $this->assertContains(['niche', $videoId, 'ai'], $this->dispatched);
+
+        $ctx = $this->getJson("/api/internal/videos/{$videoId}/niche", $this->worker())->assertOk()
+            ->assertJsonPath('content_type', 'sports')->assertJsonPath('clips.0.summary', 'Dembélé membuka skor.');
+        $this->assertStringContainsString('Dembélé', $ctx->json('transcript_sample'));
+
+        $this->postJson("/api/internal/videos/{$videoId}/niche", [
+            'type' => 'niche_done', 'mode' => 'ai',
+            'niche' => ['niche' => 'Sepak bola', 'sub_niche' => 'Coupe de France · PSG', 'keywords' => ['PSG', 'Dembélé'],
+                'hashtags' => ['#psg'], 'title_formulas' => [['pattern' => 'Gol [pemain] | [kompetisi]', 'example' => 'Gol Dembélé | Coupe de France']]],
+            'clip_titles' => [$clipId => [['style' => 'seo', 'title' => 'Gol Dembélé bawa PSG unggul']], 'bukan-clip-ini' => [['style' => 'x', 'title' => 'y']]],
+        ], $this->worker())->assertOk();
+
+        $video = $this->getJson("/api/videos/{$videoId}", $auth)->assertJsonPath('data.niche_status', 'done')->assertJsonPath('data.niche.niche', 'Sepak bola');
+        $this->assertSame([$clipId], array_keys($video->json('data.niche.clip_titles')));
+        $clip = $this->getJson("/api/clips/{$clipId}", $auth)->assertOk()
+            ->assertJsonPath('data.title_references.0.title', 'Gol Dembélé bawa PSG unggul')
+            ->assertJsonPath('data.niche.niche', 'Sepak bola')
+            ->assertJsonPath('data.template_vars.ringkasan', 'Dembélé membuka skor.')
+            ->assertJsonPath('data.template_vars.kata_kunci', 'PSG, Dembélé')
+            ->assertJsonPath('data.template_vars.hashtag', '#psg #Shorts')
+            ->assertJsonPath('data.template_vars.channel', 'Ngobrol Duit');
+        $this->assertStringContainsString('Sumber video asli: Ngobrol Bola', $clip->json('data.template_vars.sumber'));
+
+        $this->postJson("/api/internal/videos/{$videoId}/niche", ['type' => 'niche_failed', 'error' => 'Kredensial Claude belum ada.'], $this->worker())->assertOk();
+        $this->getJson("/api/videos/{$videoId}", $auth)->assertJsonPath('data.niche_status', 'failed')
+            ->assertJsonPath('data.niche_error', 'Kredensial Claude belum ada.')->assertJsonPath('data.niche.niche', 'Sepak bola');
+    }
+
+    public function test_clips_from_one_video_can_be_merged_into_one_clip(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '15-30', 'max_clips' => 3], $auth)->assertStatus(202)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'transcript', 'language' => 'id', 'words' => [
+            ['w' => 'satu', 's' => 1000, 'e' => 1500, 'sp' => 0], ['w' => 'dua', 's' => 20500, 'e' => 21000, 'sp' => 0],
+            ['w' => 'tiga', 's' => 40500, 'e' => 41000, 'sp' => 0],
+        ]], $this->worker())->assertOk();
+        $ids = collect($this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [
+            ['start_ms' => 0, 'end_ms' => 6000, 'viral_score' => 90, 'hook' => 'A', 'description' => 'Ringkas A.', 'hashtags' => ['#a']],
+            ['start_ms' => 20000, 'end_ms' => 28000, 'viral_score' => 70, 'hook' => 'B', 'description' => 'Ringkas B.', 'hashtags' => ['#b']],
+            ['start_ms' => 40000, 'end_ms' => 46000, 'viral_score' => 60, 'hook' => 'C', 'hashtags' => ['#a']],
+        ]], $this->worker())->assertOk()->json('clips'))->pluck('id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => 'proxy.mp4'], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+
+        SourceVideo::whereKey($videoId)->update(['duration_sec' => 3600]);
+        $this->postJson("/api/videos/{$videoId}/clips/merge", ['clip_ids' => [$ids[0]]], $auth)->assertStatus(422);
+        $this->postJson("/api/videos/{$videoId}/clips/merge", ['clip_ids' => [$ids[0], $ids[0]]], $auth)->assertStatus(422);
+
+        // urutan mengikuti pilihan kreator, bukan urutan waktu
+        $merged = $this->postJson("/api/videos/{$videoId}/clips/merge", ['clip_ids' => [$ids[2], $ids[0]], 'title' => 'Dua momen'], $auth)
+            ->assertCreated()->assertJsonPath('data.merged', true)->assertJsonPath('data.duration_ms', 12000)
+            ->assertJsonPath('data.segments', [['start_ms' => 40000, 'end_ms' => 46000], ['start_ms' => 0, 'end_ms' => 6000]])
+            ->assertJsonPath('data.hashtags', ['#a'])->assertJsonPath('data.manual', true)->assertJsonPath('data.title', 'Dua momen');
+        $mergedId = $merged->json('data.id');
+        $this->assertSame(['tiga', 'satu'], array_column($merged->json('data.words'), 'w'));
+        $this->assertContains(['render', $mergedId, 'preview'], $this->dispatched);
+        $this->assertCount(4, $this->getJson("/api/videos/{$videoId}/clips", $auth)->json('data')); // clip asal tetap ada
+
+        // worker menerima potongan; SRT memakai waktu clip gabungan
+        $this->assertCount(2, $this->getJson("/api/internal/clips/{$mergedId}", $this->worker())->json('clip.segments'));
+        $srt = $this->get("/api/clips/{$mergedId}/srt", $auth)->getContent();
+        $this->assertStringContainsString("00:00:00,500 --> 00:00:01,000\ntiga", $srt);
+        $this->assertStringContainsString("00:00:07,000 --> 00:00:07,500\nsatu", $srt);
+
+        // potongan bisa diurutkan ulang / dihapus; trim biasa ditolak
+        $this->patchJson("/api/clips/{$mergedId}", ['start_ms' => 0], $auth)->assertStatus(422);
+        $this->patchJson("/api/clips/{$mergedId}", ['segments' => [['start_ms' => 0, 'end_ms' => 6000], ['start_ms' => 20000, 'end_ms' => 28000]]], $auth)
+            ->assertOk()->assertJsonPath('data.duration_ms', 14000)->assertJsonPath('data.start_ms', 0);
+        $this->patchJson("/api/clips/{$mergedId}", ['segments' => [['start_ms' => 0, 'end_ms' => 500], ['start_ms' => 20000, 'end_ms' => 28000]]], $auth)
+            ->assertStatus(422);
+
+        // clip video lain tidak bisa ikut digabung; total > 3 menit ditolak
+        $this->postJson("/api/videos/{$videoId}/clips/merge", ['clip_ids' => [$ids[0], '00000000-0000-4000-8000-000000000000']], $auth)->assertStatus(422);
+        $long = Clip::find($ids[1]);
+        $long->update(['end_ms' => 200000]);
+        $this->postJson("/api/videos/{$videoId}/clips/merge", ['clip_ids' => [$ids[0], $ids[1]]], $auth)->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'Maksimal 3 menit'));
+    }
+
+    public function test_every_clip_is_capped_at_three_minutes(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $this->postJson("/api/videos/{$videoId}/process", ['duration' => '180-300', 'max_clips' => 3], $auth)->assertStatus(422);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '90-180', 'max_clips' => 3], $auth)->assertStatus(202)->json('data.id');
+
+        // clip dari worker yang kepanjangan dipotong ke 3 menit
+        $clip = $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [
+            ['start_ms' => 0, 'end_ms' => 240000, 'viral_score' => 80, 'hook' => 'Panjang'],
+        ]], $this->worker())->assertOk()->json('clips.0');
+        $this->assertSame(180000, $clip['end_ms']);
+
+        SourceVideo::whereKey($videoId)->update(['duration_sec' => 3600]);
+        $this->patchJson("/api/clips/{$clip['id']}", ['end_ms' => 181000], $auth)->assertStatus(422);
+        $this->patchJson("/api/clips/{$clip['id']}", ['end_ms' => 170000], $auth)->assertOk()->assertJsonPath('data.duration_ms', 170000);
+    }
+
+    public function test_uploaded_dub_becomes_audio_and_translated_captions(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '15-30', 'max_clips' => 3], $auth)->assertStatus(202)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'transcript', 'language' => 'fr', 'words' => [
+            ['w' => 'But', 's' => 1000, 'e' => 1500, 'sp' => 0],
+        ]], $this->worker())->assertOk();
+        $clipId = $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [
+            ['start_ms' => 1000, 'end_ms' => 9000, 'viral_score' => 80, 'hook' => 'But'],
+        ]], $this->worker())->assertOk()->json('clips.0.id');
+
+        $this->postJson("/api/clips/{$clipId}/dub", ['file' => UploadedFile::fake()->create('dub.mp3', 10, 'audio/mpeg')], $auth)->assertStatus(422);
+        $this->patchJson("/api/clips/{$clipId}", ['caption_language' => 'dub'], $auth)->assertStatus(409);
+
+        $song = new UploadedFile(base_path('tests/fixtures/song.mp3'), 'rekaman saya.mp3', 'audio/mpeg', null, true);
+        $this->post("/api/clips/{$clipId}/dub", ['file' => $song, 'language' => 'auto'], $auth + ['Accept' => 'application/json'])->assertOk()
+            ->assertJsonPath('data.dub.status', 'processing')->assertJsonPath('data.dub.name', 'rekaman saya.mp3')
+            ->assertJsonPath('data.dub.enabled', false);
+        $this->assertContains(['dub', $clipId], $this->dispatched);
+        $this->post("/api/clips/{$clipId}/dub", ['file' => $song], $auth + ['Accept' => 'application/json'])->assertStatus(409);
+        $this->assertNotNull($this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('dub_job.key'));
+
+        // worker: rekaman berbahasa Inggris → transkrip + terjemahan Indonesia
+        $this->postJson("/api/internal/clips/{$clipId}/events", [
+            'type' => 'dub_transcribed', 'language' => 'en',
+            'words' => [['w' => 'What', 's' => 0, 'e' => 300, 'c' => 0.9], ['w' => 'a', 's' => 300, 'e' => 400], ['w' => 'goal!', 's' => 400, 'e' => 900]],
+            'translated_words' => [['w' => 'Gol', 's' => 0, 'e' => 450], ['w' => 'indah!', 's' => 450, 'e' => 900]],
+        ], $this->worker())->assertOk();
+
+        $clip = $this->getJson("/api/clips/{$clipId}", $auth)->assertOk()
+            ->assertJsonPath('data.dub.status', 'done')->assertJsonPath('data.dub.enabled', true)->assertJsonPath('data.dub.translated', true)
+            ->assertJsonPath('data.caption_language', 'dub')->assertJsonPath('data.dub_original', 'What a goal!');
+        $this->assertSame([['Gol', 1000], ['indah!', 1450]], array_map(fn ($w) => [$w['w'], $w['s']], $clip->json('data.words')));
+        $this->assertContains(['render', $clipId, 'preview'], $this->dispatched);
+        $this->assertStringContainsString("00:00:00,000 --> 00:00:00,900\nGol indah!", $this->get("/api/clips/{$clipId}/srt", $auth)->getContent());
+
+        // geser dubbing 2 dtk → caption ikut bergeser; worker merender dengan dubbing
+        $this->patchJson("/api/clips/{$clipId}", ['dub_offset_ms' => 2000, 'dub_source_volume' => 10], $auth)->assertOk()
+            ->assertJsonPath('data.words.0.s', 3000);
+        $ctx = $this->getJson("/api/internal/clips/{$clipId}", $this->worker());
+        $this->assertSame(['key' => $ctx->json('render.dub.key'), 'offset_ms' => 2000, 'source_volume' => 10], $ctx->json('render.dub'));
+
+        // koreksi kata caption dubbing
+        $this->patchJson("/api/clips/{$clipId}", ['caption_overrides' => ['d1' => 'cantik!']], $auth)->assertOk()->assertJsonPath('data.words.1.w', 'cantik!');
+
+        // matikan dubbing → suara & caption asli
+        $this->patchJson("/api/clips/{$clipId}", ['dub_enabled' => false], $auth)->assertOk()
+            ->assertJsonPath('data.caption_language', 'source')->assertJsonPath('data.words.0.w', 'But');
+        $this->assertNull($this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render.dub'));
+
+        $this->deleteJson("/api/clips/{$clipId}/dub", [], $auth)->assertOk()->assertJsonPath('data.dub.status', null)->assertJsonPath('data.dub.url', null);
+        $this->postJson("/api/internal/clips/{$clipId}/events", ['type' => 'dub_failed', 'error' => 'Tidak ada ucapan.'], $this->worker())->assertOk();
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.dub.error', 'Tidak ada ucapan.');
+    }
+
+    public function test_workspace_can_save_its_own_description_templates(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $list = $this->getJson('/api/description-templates', $auth)->assertOk();
+        $this->assertContains('seo', array_column($list->json('data.builtin'), 'id'));
+        $this->assertSame([], $list->json('data.custom'));
+        $this->assertArrayHasKey('ringkasan', $list->json('data.variables'));
+
+        $this->putJson('/api/description-templates', ['templates' => [['name' => '', 'body' => 'x']]], $auth)->assertStatus(422);
+        $this->putJson('/api/description-templates', ['templates' => array_fill(0, 11, ['name' => 'a', 'body' => 'b'])], $auth)->assertStatus(422);
+        $saved = $this->putJson('/api/description-templates', ['templates' => [['name' => 'Gaya channel', 'body' => "{judul}\n\n{hashtag}"]]], $auth)
+            ->assertOk()->assertJsonPath('data.custom.0.name', 'Gaya channel');
+        $this->assertStringStartsWith('c_', $saved->json('data.custom.0.id'));
+
+        // workspace lain tidak melihatnya
+        $this->app['auth']->forgetGuards();
+        $other = $this->postJson('/api/auth/register', ['name' => 'Budi', 'email' => 'budi@example.com', 'password' => 'rahasia123'])->json('token');
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/description-templates', ['Authorization' => 'Bearer '.$other])->assertOk()->assertJsonPath('data.custom', []);
+    }
+
     public function test_background_music_is_optional_with_adjustable_volume(): void
     {
         $auth = $this->proWorkspaceWithChannel();
@@ -297,7 +506,7 @@ class YoutubeImportTest extends TestCase
         $this->assertSame(40, $render['music']['volume']);
         $this->assertSame(1500, $render['music']['offset_ms']); // 4,5 dtk di lagu 3 dtk → berputar ke 1,5 dtk
         $this->assertSame(70, $render['source_volume']);
-        $this->assertFileExists(Media::path(\App\Models\MusicTrack::find($track)->storage_key));
+        $this->assertFileExists(Media::path(MusicTrack::find($track)->storage_key));
 
         $this->patchJson("/api/clips/{$clipId}", ['music_volume' => 101], $auth)->assertUnprocessable();
         $this->patchJson("/api/clips/{$clipId}", ['music_track_id' => '00000000-0000-0000-0000-000000000000'], $auth)->assertUnprocessable();
@@ -305,16 +514,16 @@ class YoutubeImportTest extends TestCase
         // workspace lain tidak bisa memakai atau menghapus lagu ini
         $this->app['auth']->forgetGuards(); // guard menyimpan user dari request sebelumnya
         $other = ['Authorization' => 'Bearer '.$this->postJson('/api/auth/register', ['name' => 'Lain', 'email' => 'lain@example.com', 'password' => 'rahasia123'])->json('token')];
-        $this->app["auth"]->forgetGuards();
+        $this->app['auth']->forgetGuards();
         $this->deleteJson("/api/music/{$track}", [], $other)->assertNotFound();
-        $this->app["auth"]->forgetGuards();
+        $this->app['auth']->forgetGuards();
 
         // matikan backsound per clip
         $this->patchJson("/api/clips/{$clipId}", ['music_track_id' => null], $auth)->assertOk()->assertJsonPath('data.music_track_id', null);
         $this->patchJson("/api/clips/{$clipId}", ['music_track_id' => $track], $auth)->assertOk();
 
         // hapus dari pustaka → clip kembali tanpa backsound, file ikut terhapus
-        $key = \App\Models\MusicTrack::find($track)->storage_key;
+        $key = MusicTrack::find($track)->storage_key;
         $this->deleteJson("/api/music/{$track}", [], $auth)->assertNoContent();
         $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.music_track_id', null);
         $this->assertFileDoesNotExist(Media::path($key));
