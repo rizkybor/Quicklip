@@ -1,0 +1,7 @@
+redis==5.2.1
+requests==2.32.3
+Pillow==11.1.0
+pytest==8.3.4
+anthropic==2.23.0
+faster-whisper==1.2.1
+yt-dlp[default]==2026.12.12

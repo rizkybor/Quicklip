@@ -1,0 +1,242 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\ImportController;
+use App\Models\SourceVideo;
+use App\Services\Media;
+use App\Services\Pipeline;
+use Database\Seeders\PlanSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class YoutubeImportTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const CHANNEL = 'UCabcdefghijklmnopqrstuv';
+
+    private array $dispatched = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(PlanSeeder::class);
+        Storage::fake('media');
+        $this->dispatched = [];
+        $this->app->instance(Pipeline::class, new class($this->dispatched) extends Pipeline
+        {
+            public function __construct(private array &$log) {}
+
+            public function dispatchImport($video): void
+            {
+                $this->log[] = ['import', $video->id];
+            }
+
+            public function dispatchJob($job): void
+            {
+                $this->log[] = ['job', $job->id];
+            }
+
+            public function dispatchRender($clip, string $quality): void
+            {
+                $this->log[] = ['render', $clip->id, $quality];
+            }
+        });
+    }
+
+    private function proWorkspaceWithChannel(): array
+    {
+        $token = $this->postJson('/api/auth/register', ['name' => 'Sari', 'email' => 'sari@example.com', 'password' => 'rahasia123'])->json('token');
+        $auth = ['Authorization' => 'Bearer '.$token];
+        $this->postJson('/api/billing/checkout', ['plan' => 'pro'], $auth)->assertOk();
+        $this->postJson('/api/channels', ['title' => 'Ngobrol Duit', 'channel_id' => self::CHANNEL], $auth)->assertCreated();
+
+        return $auth;
+    }
+
+    private function worker(): array
+    {
+        return ['X-Worker-Secret' => 'test-secret'];
+    }
+
+    public function test_parses_common_youtube_link_shapes(): void
+    {
+        foreach ([
+            'https://www.youtube.com/watch?v=wEiWY341GI0',
+            'https://youtube.com/watch?v=wEiWY341GI0&t=42s&list=PL1',
+            'https://youtu.be/wEiWY341GI0?si=abc',
+            'https://m.youtube.com/watch?v=wEiWY341GI0',
+            'https://www.youtube.com/shorts/wEiWY341GI0',
+            'https://www.youtube.com/live/wEiWY341GI0?feature=share',
+            'youtube.com/watch?v=wEiWY341GI0',
+        ] as $url) {
+            $this->assertSame('wEiWY341GI0', ImportController::youtubeId($url), $url);
+        }
+        foreach (['https://vimeo.com/123', 'https://www.youtube.com/@channel', 'https://evil.com/watch?v=wEiWY341GI0', 'bukan link'] as $url) {
+            $this->assertNull(ImportController::youtubeId($url), $url);
+        }
+    }
+
+    public function test_requires_rights_confirmation_and_connected_channel(): void
+    {
+        $token = $this->postJson('/api/auth/register', ['name' => 'Budi', 'email' => 'budi@example.com', 'password' => 'rahasia123'])->json('token');
+        $auth = ['Authorization' => 'Bearer '.$token];
+        $url = 'https://youtu.be/wEiWY341GI0';
+
+        $this->postJson('/api/imports', ['url' => $url], $auth)->assertUnprocessable()->assertJsonValidationErrors('rights_confirmed');
+        $this->postJson('/api/imports', ['url' => $url, 'rights_confirmed' => true], $auth)
+            ->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'Hubungkan channel'));
+        $this->assertSame([], $this->dispatched);
+    }
+
+    public function test_import_rejects_video_from_channel_not_owned(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $id = $this->postJson('/api/imports', ['url' => 'https://youtu.be/wEiWY341GI0', 'rights_confirmed' => true], $auth)
+            ->assertStatus(202)->assertJsonPath('data.status', 'importing')->json('data.id');
+        $this->assertSame([['import', $id]], $this->dispatched);
+
+        $this->postJson("/api/internal/imports/{$id}/events", [
+            'type' => 'meta', 'title' => 'Pertandingan orang lain', 'channel_id' => 'UCeJlXGyEl7kBgQJKADAHM3A', 'duration_sec' => 600,
+        ], $this->worker())->assertOk()->assertJsonPath('ok', false);
+
+        $video = SourceVideo::find($id);
+        $this->assertSame('failed', $video->status);
+        $this->assertStringContainsString('bukan dari channel', $video->error);
+        // worker berhenti: event berikutnya ditolak
+        $this->postJson("/api/internal/imports/{$id}/events", ['type' => 'imported'], $this->worker())->assertStatus(409);
+    }
+
+    public function test_owned_video_imports_and_becomes_processable(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $id = $this->postJson('/api/imports', ['url' => 'https://www.youtube.com/watch?v=wEiWY341GI0', 'rights_confirmed' => true], $auth)->json('data.id');
+        $this->postJson('/api/imports', ['url' => 'https://youtu.be/wEiWY341GI0', 'rights_confirmed' => true], $auth)->assertStatus(409);
+
+        $ctx = $this->getJson("/api/internal/imports/{$id}", $this->worker())->assertOk();
+        $this->assertSame('https://www.youtube.com/watch?v=wEiWY341GI0', $ctx->json('video.source_url'));
+
+        $this->postJson("/api/internal/imports/{$id}/events", [
+            'type' => 'meta', 'title' => 'Ngobrol Duit Eps 41', 'channel_id' => self::CHANNEL, 'duration_sec' => 5,
+        ], $this->worker())->assertJsonPath('ok', true);
+        $this->postJson("/api/internal/imports/{$id}/events", ['type' => 'progress', 'downloaded' => 100, 'total' => 1000], $this->worker())->assertOk();
+
+        // worker menaruh file hasil unduhan di storage_key
+        $video = SourceVideo::find($id);
+        $path = Media::path($video->storage_key);
+        @mkdir(dirname($path), 0775, true);
+        copy(base_path('tests/fixtures/sample.mp4'), $path);
+
+        $this->postJson("/api/internal/imports/{$id}/events", ['type' => 'imported'], $this->worker())->assertJsonPath('ok', true);
+
+        $this->getJson("/api/videos/{$id}", $auth)->assertOk()
+            ->assertJsonPath('data.status', 'uploaded')
+            ->assertJsonPath('data.origin', 'youtube')
+            ->assertJsonPath('data.title', 'Ngobrol Duit Eps 41')
+            ->assertJsonPath('data.duration_sec', 5);
+    }
+
+    public function test_plan_duration_limit_is_enforced_before_download(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $id = $this->postJson('/api/imports', ['url' => 'https://youtu.be/wEiWY341GI0', 'rights_confirmed' => true], $auth)->json('data.id');
+
+        $this->postJson("/api/internal/imports/{$id}/events", [
+            'type' => 'meta', 'title' => 'Siaran panjang', 'channel_id' => self::CHANNEL, 'duration_sec' => 4 * 3600,
+        ], $this->worker())->assertJsonPath('ok', false);
+        $this->assertSame('failed', SourceVideo::find($id)->status);
+    }
+
+    private function importedVideo(array $auth): string
+    {
+        $id = $this->postJson('/api/imports', ['url' => 'https://youtu.be/wEiWY341GI0', 'rights_confirmed' => true], $auth)->json('data.id');
+        $this->postJson("/api/internal/imports/{$id}/events", [
+            'type' => 'meta', 'title' => 'Persija vs Persib | Liga 1', 'channel_id' => self::CHANNEL,
+            'channel_title' => 'Ngobrol Bola', 'duration_sec' => 5,
+        ], $this->worker())->assertJsonPath('ok', true);
+        $path = Media::path(SourceVideo::find($id)->storage_key);
+        @mkdir(dirname($path), 0775, true);
+        copy(base_path('tests/fixtures/sample.mp4'), $path);
+        $this->postJson("/api/internal/imports/{$id}/events", ['type' => 'imported'], $this->worker())->assertJsonPath('ok', true);
+
+        return $id;
+    }
+
+    public function test_clips_from_youtube_always_credit_the_original_owner(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '15-30', 'max_clips' => 3, 'content_type' => 'sports'], $auth)
+            ->assertStatus(202)->json('data.id');
+        $ctx = $this->getJson("/api/internal/jobs/{$job}", $this->worker())->assertOk();
+        $this->assertSame('sports', $ctx->json('job.settings.content_type'));
+        $this->assertSame('auto', $ctx->json('job.settings.language'));
+
+        $clipId = $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [[
+            'start_ms' => 0, 'end_ms' => 5000, 'viral_score' => 80, 'hook' => 'Gol', 'title' => 'Gol — Persija vs Persib',
+            'description' => 'Gol menit 3.', 'hashtags' => ['#Shorts', '#sepakbola', '#gol'], 'crop' => ['mode' => 'fit', 'x' => 0.5],
+        ]]], $this->worker())->assertOk()->json('clips.0.id');
+
+        $credit = 'Sumber video asli: Ngobrol Bola — https://www.youtube.com/watch?v=wEiWY341GI0';
+        $clip = $this->getJson("/api/clips/{$clipId}", $auth)->assertOk()
+            ->assertJsonPath('data.source_credit', true)
+            ->assertJsonPath('data.source.owner', 'Ngobrol Bola')
+            ->assertJsonPath('data.crop.mode', 'fit');
+        $this->assertStringContainsString($credit, $clip->json('data.description'));
+
+        // watermark sumber ikut dirender
+        $this->assertSame('Sumber: Ngobrol Bola · YouTube', $this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render.source_credit'));
+
+        // menghapus kredit dari deskripsi → otomatis ditambahkan lagi; mematikan watermark → render ulang tanpa overlay
+        $res = $this->patchJson("/api/clips/{$clipId}", ['description' => 'Gol cantik.', 'source_credit' => false], $auth)->assertOk();
+        $this->assertSame("Gol cantik.\n\n{$credit}", $res->json('data.description'));
+        $this->assertFalse($res->json('data.source_credit'));
+        $this->assertContains(['render', $clipId, 'preview'], $this->dispatched);
+        $this->assertNull($this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render.source_credit'));
+
+        // publish tanpa deskripsi tetap memuat kredit
+        $channel = $this->getJson('/api/channels', $auth)->json('data.0.id');
+        $this->postJson("/api/clips/{$clipId}/publications", [
+            'youtube_channel_id' => $channel, 'title' => 'Gol — Persija vs Persib', 'description' => null,
+            'tags' => ['#Shorts', '#sepakbola', '#gol'], 'privacy' => 'public',
+        ], $auth)->assertSuccessful()->assertJsonPath('data.description', $credit);
+    }
+
+    public function test_uploaded_videos_have_no_source_credit(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $video = SourceVideo::create([
+            'workspace_id' => $this->getJson('/api/me', $auth)->json('workspace.id'), 'uploaded_by' => $this->getJson('/api/me', $auth)->json('user.id'),
+            'origin' => 'upload', 'title' => 'Podcast', 'status' => 'uploaded',
+        ]);
+        $this->assertNull($video->sourceCredit());
+        $this->assertSame('Deskripsi.', $video->withCredit('Deskripsi.'));
+    }
+
+    public function test_channel_watermark_follows_workspace_default_and_can_be_turned_off(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $this->patchJson('/api/workspace', ['watermark_text' => '  @NgobrolBola ', 'watermark_default' => true], $auth)
+            ->assertOk()->assertJsonPath('data.watermark_text', '@NgobrolBola');
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '15-30', 'max_clips' => 3], $auth)->json('data.id');
+        $clipId = $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [[
+            'start_ms' => 0, 'end_ms' => 5000, 'viral_score' => 70, 'hook' => 'Halo', 'title' => 'Halo',
+        ]]], $this->worker())->json('clips.0.id');
+
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.channel_watermark', true);
+        $this->patchJson('/api/workspace', ['watermark_style' => ['position' => 'center', 'size' => 7.5, 'opacity' => 35]], $auth)->assertOk()
+            ->assertJsonPath('data.watermark_style.position', 'center');
+        $this->patchJson('/api/workspace', ['watermark_style' => ['position' => 'middle']], $auth)->assertUnprocessable();
+        $style = $this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render.channel_watermark_style');
+        $this->assertEquals(['position' => 'center', 'size' => 7.5, 'opacity' => 35], $style);
+        $this->assertSame('@NgobrolBola', $this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render.channel_watermark'));
+
+        $this->patchJson("/api/clips/{$clipId}", ['channel_watermark' => false], $auth)->assertJsonPath('data.channel_watermark', false);
+        $this->assertNull($this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render.channel_watermark'));
+        $this->assertContains(['render', $clipId, 'preview'], $this->dispatched);
+    }
+}

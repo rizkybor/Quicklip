@@ -1,0 +1,189 @@
+"""Handler pesan stream: clip_job (ingest → transcribe → analyze → refine → render_preview)
+dan render_clip (preview/final on-demand). Tiap tahap idempotent: cek output dulu sebelum kerja ulang."""
+import json
+import logging
+import time
+from pathlib import Path
+
+from . import api, config
+from .analyze import Candidate, find_candidates, metadata
+from .llm import LLMError
+from .render import ingest, render_clip
+from .transcribe import transcribe
+
+log = logging.getLogger("quicklip.pipeline")
+
+
+class JobFailed(Exception):
+    """Kegagalan permanen yang harus dilaporkan ke user (kredit di-refund)."""
+
+
+def run_step(job_id: str, name: str, fn, done_steps: dict):
+    if done_steps.get(name) == "succeeded":
+        log.info("job %s: skip %s (sudah selesai)", job_id, name)
+        return None
+    rep = api.StepReporter(job_id, name)
+    last_err = None
+    for attempt in range(1, config.STEP_RETRIES + 2):
+        try:
+            rep.running(0, attempt=attempt)
+            t0 = time.monotonic()
+            result = fn(rep)
+            rep.done(seconds=round(time.monotonic() - t0, 1))
+            return result
+        except JobFailed:
+            raise
+        except Exception as e:  # noqa: BLE001 - retry semua error sementara
+            last_err = e
+            log.exception("job %s: %s gagal (percobaan %s)", job_id, name, attempt)
+            time.sleep(min(10, 2**attempt))
+    rep.failed(str(last_err))
+    raise JobFailed(f"Tahap {name} gagal: {last_err}")
+
+
+def handle_clip_job(job_id: str) -> None:
+    ctx = api.job_context(job_id)
+    if ctx["job"]["status"] in ("succeeded", "failed"):
+        return
+    try:
+        _clip_job(job_id, ctx)
+        api.job_event(job_id, "completed")
+    except JobFailed as e:
+        api.job_event(job_id, "failed", error=str(e))
+    except Exception as e:  # noqa: BLE001
+        log.exception("job %s gagal", job_id)
+        api.job_event(job_id, "failed", error=f"Kesalahan tak terduga: {e}")
+
+
+def _clip_job(job_id: str, ctx: dict) -> None:
+    root = Path(ctx["media_root"])
+    video, settings, steps = ctx["video"], ctx["job"]["settings"], ctx["steps"]
+    vdir = root / video["dir"]
+    src = root / video["storage_key"]
+    duration = float(video["duration_sec"])
+    if not src.exists():
+        raise JobFailed("File video sumber tidak ditemukan (mungkin sudah lewat masa retensi).")
+
+    # 1. ingest
+    def _ingest(rep):
+        out = ingest(src, vdir, duration, lambda p: rep.progress(p * 100))
+        api.job_event(job_id, "video_meta", proxy_key=str(out["proxy"].relative_to(root)),
+                      thumbnail_key=str(out["thumb"].relative_to(root)))
+    run_step(job_id, "ingest", _ingest, steps)
+
+    # 2. transcribe
+    words_holder = {"words": (ctx.get("transcript") or {}).get("words")}
+
+    def _transcribe(rep):
+        rep.progress(20)
+        t = transcribe(vdir / "audio.wav", duration, seed=video["id"], vocabulary=settings.get("vocabulary"),
+                       language=settings.get("language"), on_progress=lambda p: rep.progress(20 + p * 75))
+        if not t["words"] and settings.get("content_type") != "sports":  # laga tanpa komentator tetap bisa dari audio
+            raise JobFailed("Tidak ada ucapan yang terdeteksi di video ini.")
+        api.job_event(job_id, "transcript", **t)
+        words_holder["words"] = t["words"]
+    run_step(job_id, "transcribe", _transcribe, steps)
+    words = words_holder["words"] or api.job_context(job_id)["transcript"]["words"]
+
+    # 3. analyze → kandidat disimpan ke file supaya refine bisa diulang tanpa analisis ulang
+    cand_file = vdir / f"candidates-{job_id}.json"
+
+    def _analyze(rep):
+        rep.progress(30)
+        try:
+            cands = find_candidates(words, settings, seed=job_id, video_title=video["title"],
+                                    audio_path=vdir / "audio.wav", duration_ms=int(duration * 1000))
+        except LLMError as e:
+            raise JobFailed(str(e)) from e
+        if not cands:
+            raise JobFailed("Tidak menemukan momen yang lolos quality gate. Coba target durasi lain.")
+        cand_file.write_text(json.dumps([
+            {"first": [s.first for s in c.sentences], "len": [len(s.words) for s in c.sentences],
+             "score": c.score, "reason": c.reason, "standalone": c.standalone, "quality": c.quality,
+             "meta": c.meta, "start_ms": c.start_ms, "end_ms": c.end_ms, "event": c.event, "peak_ms": c.peak_ms}
+            for c in cands
+        ]))
+        return len(cands)
+    run_step(job_id, "analyze", _analyze, steps)
+
+    # 4. refine → metadata + crop, kirim clip ke Laravel
+    clip_ids_holder: dict = {}
+
+    def _refine(rep):
+        from .analyze import Sentence
+        raw = json.loads(cand_file.read_text())
+        payload = []
+        for r in raw:
+            sentences = [Sentence(words[f : f + n], f) for f, n in zip(r["first"], r["len"])]
+            c = Candidate(sentences, r["score"], r["reason"], r["standalone"], r["quality"], r.get("meta"))
+            if r.get("start_ms") is not None:  # highlight olahraga: jendela waktu bebas
+                c.start_ms, c.end_ms, c.event, c.peak_ms = r["start_ms"], r["end_ms"], r.get("event"), r.get("peak_ms")
+                c.span_words = [w for w in words if w["s"] >= c.start_ms and w["e"] <= c.end_ms]
+            meta = metadata(c, video["title"])
+            if c.is_sports:
+                from .sports import EVENT_LABEL
+                start, end = c.s, c.e
+                hook = EVENT_LABEL.get(c.event or "other", "Momen panas")
+                crop = {"mode": "fit", "x": 0.5}  # seluruh lapangan terlihat, latar blur
+            else:
+                start, end = max(0, c.s - 120), c.e + 250
+                hook = c.sentences[0].text
+                crop = {"mode": "center", "x": 0.5}
+            payload.append({
+                "start_ms": max(0, start), "end_ms": min(int(duration * 1000), end),
+                "viral_score": c.score, "hook": hook, "reason": c.reason,
+                "standalone_context": c.standalone, "quality": c.quality,
+                "crop": crop, **meta,
+            })
+        res = api.job_event(job_id, "clips", clips=payload)
+        clip_ids_holder["clips"] = res.get("clips", [])
+    run_step(job_id, "refine", _refine, steps)
+
+    # 5. render_preview untuk clip yang tampil (skor ≥ 40), maksimal max_clips
+    def _preview(rep):
+        clips = clip_ids_holder.get("clips")
+        if clips is None:
+            clips = []  # job diulang setelah refine: clip sudah ada, preview dirender on-demand
+        visible = [c for c in sorted(clips, key=lambda c: -c["viral_score"]) if c["viral_score"] >= 40]
+        visible = visible[: int(settings.get("max_clips", 10))]
+        for i, c in enumerate(visible):
+            _render(c["id"], "preview", lambda p, i=i: rep.progress((i + p) / max(1, len(visible)) * 100))
+    run_step(job_id, "render_preview", _preview, steps)
+
+
+def handle_render(clip_id: str, quality: str) -> None:
+    try:
+        _render(clip_id, quality)
+    except Exception as e:  # noqa: BLE001
+        log.exception("render %s %s gagal", clip_id, quality)
+        api.clip_event(clip_id, "failed", quality=quality, error=str(e)[:500])
+
+
+def _render(clip_id: str, quality: str, on_progress=None) -> None:
+    ctx = api.clip_context(clip_id)
+    root = Path(ctx["media_root"])
+    clip, video, r = ctx["clip"], ctx["video"], ctx["render"]
+    final = quality == "final"
+    src_key = video["storage_key"] if final else (video["proxy_key"] or video["storage_key"])
+    if not src_key or not (root / src_key).exists():
+        raise RuntimeError("Video sumber sudah tidak tersedia (lewat masa retensi).")
+
+    api.clip_event(clip_id, "rendering", quality=quality)
+    height = min(1920, r["max_height"]) if final else 960
+    if final and r["max_height"] < 1920:
+        height = 1280  # Free: 720p (720×1280)
+    out = root / video["dir"] / "clips" / clip_id / (f"final-{int(time.time())}.mp4" if final else f"preview-{int(time.time())}.mp4")
+
+    res = render_clip(
+        root / src_key, out, clip["start_ms"], clip["end_ms"], ctx["words"], height=height,
+        template=clip["caption_template"], style=clip.get("caption_style") or {}, crop=clip.get("crop") or {},
+        watermark=r["watermark"], brand=r.get("brand"), preview=not final, credit=r.get("source_credit"),
+        channel_mark=r.get("channel_watermark"), mark_style=r.get("channel_watermark_style"),
+        on_progress=on_progress,
+    )
+    # bersihkan render lama untuk kualitas yang sama
+    for old in out.parent.glob(("final-" if final else "preview-") + "*"):
+        if old.stem not in (out.stem,) and not old.name.startswith(out.stem):
+            old.unlink(missing_ok=True)
+    api.clip_event(clip_id, "rendered", quality=quality, key=str(res["video"].relative_to(root)),
+                   thumbnail_key=str(res["thumb"].relative_to(root)))
