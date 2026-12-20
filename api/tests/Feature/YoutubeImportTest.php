@@ -67,6 +67,11 @@ class YoutubeImportTest extends TestCase
             {
                 $this->log[] = ['niche', $video->id, $mode];
             }
+
+            public function dispatchCover($clip): void
+            {
+                $this->log[] = ['cover', $clip->id];
+            }
         });
     }
 
@@ -695,6 +700,90 @@ class YoutubeImportTest extends TestCase
         $this->postJson("/api/internal/clips/{$id}/events", ['type' => 'described', 'description' => 'Versi AI'], $this->worker())
             ->assertOk()->assertJsonPath('ignored', true);
         $this->assertStringStartsWith('Tulisan saya sendiri', $this->getJson("/api/clips/{$id}", $auth)->json('data.description'));
+    }
+
+    public function test_video_color_filter_is_saved_with_the_view_and_rerenders(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual'], $auth)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+        $id = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000], $auth)->assertCreated()->json('data.id');
+
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['filter' => 'sepia']], $auth)->assertUnprocessable();
+        Clip::find($id)->update(['render_status' => 'done']); // preview awal sudah selesai
+        $this->dispatched = [];
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['filter' => 'cinematic']], $auth)->assertOk()
+            ->assertJsonPath('data.crop.filter', 'cinematic')->assertJsonPath('data.crop.mode', 'fit');
+        $this->assertContains(['render', $id, 'preview'], $this->dispatched);
+        $this->assertSame('cinematic', $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.crop.filter'));
+    }
+
+    public function test_thumbnail_is_generated_from_a_frame_with_chosen_style(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual'], $auth)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+        SourceVideo::find($videoId)->update(['duration_sec' => 120]);
+        $a = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 10000, 'end_ms' => 16000], $auth)->assertCreated()->json('data.id');
+        $b = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 40000, 'end_ms' => 48000], $auth)->json('data.id');
+        $id = $this->postJson("/api/videos/{$videoId}/clips/merge", ['clip_ids' => [$a, $b], 'title' => 'Dua momen'], $auth)->json('data.id');
+
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonCount(5, 'data.cover_styles')->assertJsonPath('data.cover.status', null);
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonCount(6, 'data.cover_effects');
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 1000, 'style' => 'glitter', 'position' => 'top', 'format' => 'clip'], $auth)->assertUnprocessable();
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 1000, 'style' => 'volt', 'effect' => 'sepia', 'position' => 'top', 'format' => 'clip'], $auth)->assertUnprocessable();
+
+        // detik ke-8 clip gabungan = detik ke-2 potongan kedua (40 dtk) di video sumber
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 8000, 'text' => "  Gol   telat\n bikin heboh ", 'style' => 'duo', 'effect' => 'cinematic', 'position' => 'top', 'format' => 'landscape'], $auth)
+            ->assertOk()->assertJsonPath('data.cover.status', 'processing')->assertJsonPath('data.cover.settings.text', 'Gol telat bikin heboh');
+        $this->assertContains(['cover', $id], $this->dispatched);
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 0, 'style' => 'volt', 'position' => 'top', 'format' => 'clip'], $auth)->assertStatus(409);
+        $ctx = $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('cover');
+        $this->assertSame(42000, $ctx['source_ms']);
+        $this->assertSame(['duo', 'cinematic', 'landscape'], [$ctx['style'], $ctx['effect'], $ctx['format']]);
+
+        $key = 'workspaces/x/clips/'.$id.'/cover-1.jpg';
+        Storage::disk('media')->put($key, 'jpg');
+        $this->postJson("/api/internal/clips/{$id}/events", ['type' => 'cover_done', 'key' => $key], $this->worker())->assertOk();
+        $c = $this->getJson("/api/clips/{$id}", $auth)->assertJsonPath('data.cover.status', 'done');
+        $this->assertNotNull($c->json('data.cover.url'));
+        $this->assertStringContainsString('dua-momen-thumbnail.jpg', urldecode($c->json('data.cover.download_url')));
+
+        // thumbnail 16:9 tidak bisa dipasang di awal video clip 9:16
+        $this->patchJson("/api/clips/{$id}", ['cover_intro_ms' => 1000], $auth)->assertUnprocessable();
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 0, 'text' => 'Gol', 'style' => 'volt', 'position' => 'top', 'format' => 'clip'], $auth)->assertOk();
+        $this->postJson("/api/internal/clips/{$id}/events", ['type' => 'cover_done', 'key' => $key], $this->worker())->assertOk();
+        $this->patchJson("/api/clips/{$id}", ['cover_intro_ms' => 300], $auth)->assertUnprocessable();
+        Clip::find($id)->update(['render_status' => 'done']);
+        $this->dispatched = [];
+        $this->patchJson("/api/clips/{$id}", ['cover_intro_ms' => 1000], $auth)->assertOk()->assertJsonPath('data.cover_intro_ms', 1000);
+        $this->assertContains(['render', $id, 'preview'], $this->dispatched);
+        $this->assertSame(['key' => $key, 'ms' => 1000], $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('render.cover_intro'));
+
+        // thumbnail dibuat ulang → video dirender ulang dengan thumbnail baru; ganti ke 16:9 → dilepas dari video
+        Clip::find($id)->update(['render_status' => 'done']);
+        $this->dispatched = [];
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 0, 'style' => 'impact', 'position' => 'top', 'format' => 'landscape'], $auth)->assertOk();
+        $this->postJson("/api/internal/clips/{$id}/events", ['type' => 'cover_done', 'key' => $key], $this->worker())->assertOk();
+        $this->assertContains(['render', $id, 'preview'], $this->dispatched);
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonPath('data.cover_intro_ms', 0);
+        $this->assertNull($this->getJson("/api/internal/clips/{$id}", $this->worker())->json('render.cover_intro'));
+
+        // batalkan: 0 = tidak dipasang
+        $this->patchJson("/api/clips/{$id}", ['cover_intro_ms' => 0], $auth)->assertOk()->assertJsonPath('data.cover_intro_ms', 0);
+
+        // waktu melewati akhir clip dijepit ke frame terakhir; kegagalan worker dilaporkan
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 999999, 'style' => 'minimal', 'position' => 'bottom', 'format' => 'clip'], $auth)
+            ->assertOk()->assertJsonPath('data.cover.settings.at_ms', 13960)->assertJsonPath('data.cover.settings.effect', 'normal');
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 0, 'style' => 'volt', 'position' => 'top', 'format' => 'poster'], $auth)->assertStatus(422);
+        $this->postJson("/api/internal/clips/{$id}/events", ['type' => 'cover_failed', 'error' => 'Frame pada waktu itu tidak bisa diambil.'], $this->worker())->assertOk();
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonPath('data.cover.status', 'failed')
+            ->assertJsonPath('data.cover.error', 'Frame pada waktu itu tidak bisa diambil.')
+            ->assertJsonPath('data.cover.url', fn ($u) => $u !== null); // thumbnail lama tetap bisa diunduh
     }
 
     public function test_video_view_can_be_full_portrait_zoomed_and_moved(): void

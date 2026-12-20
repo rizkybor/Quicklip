@@ -71,6 +71,15 @@ class Pipeline
         ]);
     }
 
+    /** Thumbnail clip dari frame pilihan + teks, sesuai clips.cover_settings. */
+    public function dispatchCover(Clip $clip): void
+    {
+        $this->publish([
+            'type' => 'cover_clip',
+            'clip_id' => $clip->id,
+        ]);
+    }
+
     public function dispatchNiche(SourceVideo $video, string $mode): void
     {
         $this->publish([

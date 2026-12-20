@@ -15,6 +15,7 @@ from .importer import handle_import
 from .niche import handle_niche
 from .dub import handle_dub
 from .describe import handle_describe
+from .cover import handle_cover
 
 log = logging.getLogger("quicklip.worker")
 _stop = False
@@ -45,6 +46,9 @@ def dispatch(fields: dict) -> None:
     elif kind == "describe_clip":
         log.info("describe_clip %s", payload["clip_id"])
         handle_describe(payload["clip_id"], payload.get("template") or "")
+    elif kind == "cover_clip":
+        log.info("cover_clip %s", payload["clip_id"])
+        handle_cover(payload["clip_id"])
     elif kind == "niche_video":
         log.info("niche_video %s (%s)", payload["video_id"], payload.get("mode"))
         handle_niche(payload["video_id"], payload.get("mode", "local"))

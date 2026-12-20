@@ -181,6 +181,40 @@ class WorkerController
      * Hasil deskripsi otomatis. Diabaikan bila kreator sudah mengubah deskripsinya sendiri
      * selama proses berjalan (status tidak lagi "processing").
      */
+    private function coverEvent(Request $request, Clip $clip, Pipeline $pipeline)
+    {
+        $d = $request->validate([
+            'type' => ['required', 'in:cover_done,cover_failed'],
+            'key' => ['required_if:type,cover_done', 'nullable', 'string', 'max:255'],
+            'error' => ['nullable', 'string'],
+        ]);
+        if ($clip->cover_status !== 'processing') {
+            return response()->json(['ok' => true, 'ignored' => true]);
+        }
+        if ($d['type'] === 'cover_failed') {
+            $clip->update(['cover_status' => 'failed', 'cover_error' => mb_substr((string) ($d['error'] ?? 'Thumbnail gagal dibuat.'), 0, 300)]);
+
+            return response()->json(['ok' => true]);
+        }
+        $clip->fill(['cover_key' => $d['key'], 'cover_status' => 'done', 'cover_error' => null]);
+        if ($clip->cover_intro_ms > 0) {
+            // Thumbnail di awal video ikut berganti: lepas bila rasionya bukan lagi rasio clip, lalu render ulang.
+            if (! $clip->hasClipShapedCover()) {
+                $clip->cover_intro_ms = 0;
+            }
+            $queued = $clip->render_status === 'queued';
+            $clip->fill(['final_stale' => true, 'render_status' => 'queued'])->save();
+            if (! $queued) {
+                $pipeline->dispatchRender($clip, 'preview');
+            }
+
+            return response()->json(['ok' => true]);
+        }
+        $clip->save();
+
+        return response()->json(['ok' => true]);
+    }
+
     private function describeEvent(Request $request, Clip $clip)
     {
         $d = $request->validate([
@@ -277,6 +311,9 @@ class WorkerController
                     'offset_ms' => $clip->music_offset_ms % max(1000, $track->duration_sec * 1000),
                 ] : null,
                 'source_volume' => $clip->source_volume,
+                // Thumbnail ditampilkan menutupi awal video selama ms ini.
+                'cover_intro' => $clip->cover_intro_ms > 0 && $clip->hasClipShapedCover()
+                    ? ['key' => $clip->cover_key, 'ms' => $clip->cover_intro_ms] : null,
                 'dub' => $clip->dub_enabled && $clip->hasDub() ? [
                     'key' => $clip->dub_key,
                     'offset_ms' => $clip->dub_offset_ms,
@@ -300,6 +337,10 @@ class WorkerController
                 'source_channel' => $video->source_channel_title,
                 'vars' => app(DescriptionTemplates::class)->variablesFor($clip),
             ],
+            // Untuk job thumbnail: pengaturan + waktu frame di video sumber.
+            'cover' => $clip->cover_settings ? $clip->cover_settings + [
+                'source_ms' => $clip->sourceTimeAt((int) ($clip->cover_settings['at_ms'] ?? 0)),
+            ] : null,
             'ai' => $ws->aiConfig(),
             'media_root' => Media::path(''),
         ]);
@@ -384,7 +425,7 @@ class WorkerController
         return response()->json(['ok' => true]);
     }
 
-    public function clipEvent(Request $request, Clip $clip)
+    public function clipEvent(Request $request, Clip $clip, Pipeline $pipeline)
     {
         if (in_array($request->input('type'), ['translated', 'translation_failed'], true)) {
             return $this->translationEvent($request, $clip);
@@ -394,6 +435,9 @@ class WorkerController
         }
         if (in_array($request->input('type'), ['described', 'describe_failed'], true)) {
             return $this->describeEvent($request, $clip);
+        }
+        if (in_array($request->input('type'), ['cover_done', 'cover_failed'], true)) {
+            return $this->coverEvent($request, $clip, $pipeline);
         }
         $d = $request->validate([
             'type' => ['required', 'in:rendering,rendered,failed'],

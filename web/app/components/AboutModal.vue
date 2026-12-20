@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** "Tentang Quicklip" versi ringkas untuk di dalam dashboard. Halaman lengkapnya (/about) ada di landing page. */
-import { X, Scissors, Captions, Mic, MonitorSmartphone, FileText, Send } from 'lucide-vue-next'
+import { X, Scissors, Captions, Mic, MonitorSmartphone, FileText, Send, ImagePlus } from 'lucide-vue-next'
 const emit = defineEmits<{ close: [] }>()
 const closeBtn = ref<HTMLButtonElement>()
 
@@ -8,7 +8,8 @@ const features = [
   { icon: Scissors, title: 'Pilih momen', body: 'AI, analisis lokal, atau manual. Clip bisa digabung, maks 3 menit.' },
   { icon: Captions, title: 'Caption & terjemahan', body: 'Whisper lokal, caption per kata, terjemahan ke Indonesia.' },
   { icon: Mic, title: 'Dubbing', body: 'Unggah rekaman suaramu, caption & terjemahan otomatis.' },
-  { icon: MonitorSmartphone, title: 'Multi-platform', body: 'Shorts, Reels, Story, Feed, Facebook, atau custom.' },
+  { icon: MonitorSmartphone, title: 'Multi-platform', body: 'Shorts, Reels, Story, Feed, Facebook, atau custom. Filter warna & pratinjau perangkat.' },
+  { icon: ImagePlus, title: 'Thumbnail', body: '5 gaya teks, 6 efek, JPG 4K sesuai saran YouTube.' },
   { icon: FileText, title: 'Judul & deskripsi', body: 'Referensi niche, template, dan deskripsi otomatis.' },
   { icon: Send, title: 'Publish', body: 'Download MP4 atau publish terjadwal ke YouTube.' },
 ]
