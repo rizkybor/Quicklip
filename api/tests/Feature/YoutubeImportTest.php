@@ -245,7 +245,8 @@ class YoutubeImportTest extends TestCase
         $this->assertContains(['render', $clipId, 'preview'], $this->dispatched);
 
         // terjemah ulang on-demand: worker mengirim hasil baru, edit lama untuk terjemahan dibuang
-        $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertOk()->assertJsonPath('data.translation_status', 'pending');
+        $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertOk()->assertJsonPath('data.translation_status', 'pending')
+            ->assertJsonStructure(['data' => ['video' => ['proxy_url'], 'words', 'transcript', 'translation']]);
         $this->postJson("/api/clips/{$clipId}/translate", [], $auth)->assertStatus(409);
         $this->assertContains(['translate', $clipId], $this->dispatched);
         $ctx = $this->getJson("/api/internal/clips/{$clipId}", $this->worker());
