@@ -720,6 +720,35 @@ class YoutubeImportTest extends TestCase
         $this->assertSame('cinematic', $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.crop.filter'));
     }
 
+    public function test_drawing_styles_apply_to_the_whole_video_but_not_thumbnails(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual'], $auth)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+        $id = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000], $auth)->assertCreated()->json('data.id');
+
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonCount(10, 'data.video_filters')
+            ->assertJsonPath('data.video_filters.6', ['id' => 'manga', 'label' => 'Manga 90an', 'style' => true])
+            ->assertJsonPath('data.video_filters.0.style', false);
+
+        Clip::find($id)->update(['render_status' => 'done']);
+        $this->dispatched = [];
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['filter' => 'action']], $auth)->assertOk()
+            ->assertJsonPath('data.crop.filter', 'action');
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['filter' => 'anime']], $auth)->assertOk()
+            ->assertJsonPath('data.crop.filter', 'anime');
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['filter' => 'sketch']], $auth)->assertOk()
+            ->assertJsonPath('data.crop.filter', 'sketch');
+        $this->assertContains(['render', $id, 'preview'], $this->dispatched);
+        $this->assertSame('sketch', $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.crop.filter'));
+
+        // Gaya gambar hanya untuk video; efek thumbnail tetap daftar efek foto.
+        $this->postJson("/api/clips/{$id}/cover", ['at_ms' => 1000, 'text' => 'Uji', 'style' => 'volt', 'effect' => 'manga'], $auth)
+            ->assertUnprocessable()->assertJsonValidationErrors('effect');
+    }
+
     public function test_render_progress_is_reported_while_rendering(): void
     {
         $auth = $this->proWorkspaceWithChannel();

@@ -89,6 +89,8 @@ class ClipResource extends JsonResource
             'cover_intro_ms' => (int) $this->cover_intro_ms,
             'cover_styles' => $this->when($detail, fn () => collect(Clip::COVER_STYLES)->map(fn ($label, $id) => ['id' => $id, 'label' => $label])->values()),
             'cover_effects' => $this->when($detail, fn () => collect(Clip::COVER_EFFECTS)->map(fn ($label, $id) => ['id' => $id, 'label' => $label])->values()),
+            'video_filters' => $this->when($detail, fn () => collect(Clip::videoFilters())
+                ->map(fn ($label, $id) => ['id' => $id, 'label' => $label, 'style' => isset(Clip::VIDEO_STYLES[$id])])->values()),
             'title_issues' => $this->title ? $guard->checkTitle($this->title) : [],
             'hashtag_issues' => $guard->checkHashtags($this->hashtags ?? []),
             'publications' => $this->whenLoaded('publications', fn () => PublicationResource::collection($this->publications)),

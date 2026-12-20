@@ -116,6 +116,24 @@ class Clip extends Model
         'glow' => 'Glow',
     ];
 
+    /** Gaya gambar khusus video (crop.filter), di luar filter warna: diterapkan ke seluruh durasi clip. */
+    public const VIDEO_STYLES = [
+        'manga' => 'Manga 90an',
+        'anime' => 'Anime',
+        'action' => 'Aksi Retro',
+        'sketch' => 'Sketsa',
+    ];
+
+    /**
+     * Semua pilihan crop.filter untuk video: filter warna + gaya gambar.
+     *
+     * @return array<string, string>
+     */
+    public static function videoFilters(): array
+    {
+        return self::COVER_EFFECTS + self::VIDEO_STYLES;
+    }
+
     /** Pilihan lama thumbnail di awal video (ms). 0 = tidak dipasang, 40 = satu frame (30 fps). */
     public const COVER_INTRO_OPTIONS = [0, 40, 500, 1000, 2000];
 

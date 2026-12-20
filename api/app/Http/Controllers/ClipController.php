@@ -115,8 +115,8 @@ class ClipController extends Controller
             'crop.y' => ['sometimes', 'numeric', 'between:0,1'],
             'crop.zoom' => ['sometimes', 'numeric', 'between:1,3'],
             'crop.bg' => ['sometimes', 'in:blur,black'],
-            // Filter warna video (sama dengan efek foto thumbnail).
-            'crop.filter' => ['sometimes', Rule::in(array_keys(Clip::COVER_EFFECTS))],
+            // Filter warna video (sama dengan efek foto thumbnail) atau gaya gambar Kartun/Sketsa.
+            'crop.filter' => ['sometimes', Rule::in(array_keys(Clip::videoFilters()))],
             'output' => ['sometimes', 'array'],
             'output.preset' => ['required_with:output', Rule::in([...collect(config('quicklip.output_presets'))->pluck('id'), 'custom'])],
             'output.width' => ['exclude_unless:output.preset,custom', 'required', 'integer', 'between:240,3840', 'multiple_of:2'],
