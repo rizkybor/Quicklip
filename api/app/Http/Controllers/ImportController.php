@@ -8,8 +8,8 @@ use App\Services\Pipeline;
 use Illuminate\Http\Request;
 
 /**
- * FR-INGEST-02: import video dari link YouTube. Unduhan dikerjakan worker (yt-dlp);
- * hanya video dari channel yang sudah di-connect ke workspace yang diterima.
+ * FR-INGEST-02: import video dari link YouTube publik mana pun. Unduhan dikerjakan worker (yt-dlp).
+ * Video dari channel lain tetap boleh; kredit ke pemilik aslinya selalu dicantumkan (SourceVideo::sourceCredit).
  */
 class ImportController extends Controller
 {
@@ -17,17 +17,13 @@ class ImportController extends Controller
     {
         $data = $request->validate([
             'url' => ['required', 'string', 'max:500'],
-            'rights_confirmed' => ['accepted'],
-        ], [
-            'rights_confirmed.accepted' => 'Centang pernyataan bahwa kamu pemilik atau berhak atas video ini.',
+            'rights_confirmed' => ['sometimes', 'boolean'],
         ]);
 
         $id = self::youtubeId($data['url']);
         abort_unless($id, 422, 'Link YouTube tidak dikenali. Contoh: https://www.youtube.com/watch?v=xxxxxxxxxxx');
 
         $ws = $this->workspace();
-        abort_if($ws->channels()->doesntExist(), 422,
-            'Hubungkan channel YouTube kamu dulu di Pengaturan. Import link hanya untuk video dari channel milikmu sendiri.');
 
         $existing = $ws->videos()->where('source_ref', $id)->where('status', 'importing')->first();
         abort_if($existing, 409, 'Video ini sedang diimpor.');
@@ -38,7 +34,7 @@ class ImportController extends Controller
             'origin' => 'youtube',
             'source_url' => "https://www.youtube.com/watch?v={$id}",
             'source_ref' => $id,
-            'rights_confirmed_at' => now(),
+            'rights_confirmed_at' => ($data['rights_confirmed'] ?? false) ? now() : null,
             'title' => "Video YouTube {$id}",
             'status' => 'importing',
         ]);

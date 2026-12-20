@@ -75,17 +75,12 @@ class ImportWorkerController
         }
     }
 
-    /** FR-INGEST-02 + batas plan. Dicek di sini (bukan di worker) supaya aturan bisnis ada di satu tempat. */
+    /** Batas impor: bukan siaran live dan sesuai durasi plan. Dicek di sini (bukan di worker) supaya aturan bisnis ada di satu tempat. */
     private function rejection(SourceVideo $video, array $meta): ?string
     {
         $ws = $video->workspace;
         if ($meta['is_live'] ?? false) {
             return 'Siaran yang masih live belum bisa diimpor. Tunggu sampai siarannya selesai.';
-        }
-        // Berlaku juga di mode mock: channel mock bisa diberi ID channel asli saat dihubungkan.
-        $owned = ($meta['channel_id'] ?? null) && $ws->channels()->where('channel_id', $meta['channel_id'])->exists();
-        if (! $owned) {
-            return 'Video ini bukan dari channel YouTube yang terhubung ke workspace kamu. Import link hanya untuk video milik sendiri; untuk video lain, unggah file yang kamu punya hak pakainya.';
         }
         $max = min(config('quicklip.upload.max_duration_sec'), $ws->plan->max_video_minutes * 60);
         if (($meta['duration_sec'] ?? 0) > $max) {

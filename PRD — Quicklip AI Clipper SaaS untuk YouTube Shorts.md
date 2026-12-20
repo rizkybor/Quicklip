@@ -111,7 +111,7 @@ Setiap requirement punya ID supaya bisa dilacak ke ticket; semua di bawah ini sc
 **FR-INGEST — Input video**
 
 - FR-INGEST-01: Upload langsung ke object storage via presigned multipart URL (resumable), maks 2 GB / 3 jam.
-- FR-INGEST-02: Import link YouTube hanya untuk video di channel yang sudah di-connect user (verifikasi ownership via API).
+- FR-INGEST-02: Import link YouTube publik dari channel mana pun (bukan siaran live, dalam batas durasi plan). Clip dari video milik orang lain selalu memuat kredit pemilik asli + link sumber di deskripsi; watermark sumber di video bisa dimatikan per clip.
 - FR-INGEST-03: Validasi format (MP4, MOV, MKV, WebM), estimasi kredit ditampilkan sebelum proses dimulai.
 
 **FR-AI — Analisis & highlight**

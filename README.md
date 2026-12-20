@@ -58,13 +58,12 @@ ANTHROPIC_API_KEY=sk-ant-...  # atau kosongkan dan jalankan `ant auth login`
 
 ## Import dari link YouTube
 
-Di dashboard, tempel link (`youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…`) lalu centang pernyataan hak.
-Sesuai FR-INGEST-02, **hanya video dari channel yang sudah terhubung ke workspace** yang diterima:
+Di dashboard, tempel link (`youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…`) dari channel mana pun:
 
-1. Worker mengambil metadata dengan yt-dlp (belum mengunduh), lalu Laravel mencocokkan `channel_id` video dengan channel di workspace. Durasi plan dan siaran live juga dicek di tahap ini.
+1. Worker mengambil metadata dengan yt-dlp (belum mengunduh). Laravel mengecek durasi plan dan menolak siaran yang masih live.
 2. Kalau lolos, video diunduh (maks 1080p, MP4) dan divalidasi ffprobe seperti upload biasa. Statusnya menjadi "Siap diproses".
 
-Di mode mock, isi **ID channel asli** (`UC…`) saat menghubungkan channel di Pengaturan supaya kepemilikan bisa dicocokkan.
+Setiap clip dari link YouTube selalu memuat nama channel pemilik dan link aslinya di deskripsi (lihat bagian kredit sumber di bawah).
 yt-dlp butuh runtime JavaScript (`YTDLP_JS_RUNTIME=node`). Kalau YouTube meminta login dari IP server, isi `YTDLP_COOKIES`.
 Di produksi, OAuth YouTube (`youtube.readonly`) menggantikan ID manual, dan pengunduhan dari IP datacenter perlu dipantau karena sering diblokir YouTube.
 

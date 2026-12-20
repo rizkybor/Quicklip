@@ -1,7 +1,7 @@
 """Import video dari link YouTube (FR-INGEST-02) memakai yt-dlp.
 
 Alur: ambil metadata tanpa mengunduh → kirim ke Laravel ("meta"), yang memutuskan boleh/tidak
-(kepemilikan channel, durasi, live) → unduh maks 1080p ke storage_key → "imported".
+(durasi, live) → unduh maks 1080p ke storage_key → "imported".
 Laravel lalu memvalidasi file dengan ffprobe, sama seperti upload biasa.
 """
 import logging
