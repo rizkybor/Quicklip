@@ -1,11 +1,28 @@
 <script setup lang="ts">
-import { ArrowLeft, Scissors, Layers, X } from 'lucide-vue-next'
+import { ArrowLeft, Scissors, Layers, X, Clock, Monitor, HardDrive, FileVideo, Youtube, Link2, Upload, CalendarClock } from 'lucide-vue-next'
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
 const { api } = useApi()
 const toast = useToast()
 const video = ref<any>(null)
 const clips = ref<any[]>([])
+/** Info file sumber untuk baris chip di bawah judul. */
+const PLATFORM: Record<string, string> = { youtube: 'YouTube', vidio: 'Vidio' }
+const specs = computed(() => {
+  const v = video.value
+  if (!v) return []
+  const expires = v.expires_at ? new Date(v.expires_at) : null
+  return [
+    v.duration_sec && { icon: Clock, label: 'Durasi', value: duration(v.duration_sec) },
+    v.width && v.height && { icon: Monitor, label: 'Resolusi', value: `${v.width}×${v.height} · ${Math.min(v.width, v.height)}p` },
+    v.size_bytes && { icon: HardDrive, label: 'Ukuran', value: bytes(v.size_bytes) },
+    v.format && { icon: FileVideo, label: 'Format', value: v.format },
+    PLATFORM[v.origin]
+      ? { icon: v.origin === 'youtube' ? Youtube : Link2, label: 'Sumber', value: PLATFORM[v.origin], href: v.source_url }
+      : { icon: Upload, label: 'Sumber', value: v.original_filename || 'Upload file' },
+    expires && { icon: CalendarClock, label: 'File sumber dihapus otomatis pada tanggal ini (clip tetap tersimpan)', value: 'Dihapus ' + expires.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) },
+  ].filter(Boolean) as { icon: any, label: string, value: string, href?: string }[]
+})
 const tab = ref<'best' | 'other'>('best')
 const reprocess = ref(false)
 const manualOpen = ref(false)
@@ -61,7 +78,16 @@ onBeforeUnmount(() => clearTimeout(timer))
     <header class="flex flex-col lg:flex-row lg:items-end gap-3 lg:gap-6">
       <div class="flex-1 min-w-0">
         <h1 class="page-title line-clamp-2 lg:truncate">{{ video.title }}</h1>
-        <p class="hint mono">{{ duration(video.duration_sec) }} · {{ video.width }}×{{ video.height }}</p>
+        <ul class="mt-2 flex flex-wrap gap-1.5" aria-label="Info video">
+          <li v-for="x in specs" :key="x.label" :title="x.label">
+            <component :is="x.href ? 'a' : 'span'" :href="x.href" :target="x.href ? '_blank' : undefined" :rel="x.href ? 'noopener noreferrer' : undefined"
+              class="h-7 px-2.5 rounded-full border border-line inline-flex items-center gap-1.5 text-xs text-muted max-w-[260px]"
+              :class="x.href ? 'hover:text-fg hover:border-line-strong' : ''">
+              <component :is="x.icon" class="size-3.5 shrink-0" aria-hidden="true" />
+              <span class="sr-only">{{ x.label }}:</span><span class="truncate" :class="x.label === 'Sumber' ? '' : 'mono'">{{ x.value }}</span>
+            </component>
+          </li>
+        </ul>
       </div>
       <div class="grid grid-cols-2 lg:flex gap-2 shrink-0">
         <button v-if="video.status === 'ready'" class="btn btn-primary" @click="manualOpen = true"><Scissors />Clip manual</button>
