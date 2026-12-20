@@ -17,6 +17,10 @@ export default defineNuxtConfig({
       meta: [
         { name: 'description', content: 'Upload podcast atau webinar, Quicklip memilih momen terbaik, memotong 9:16, memberi caption, dan publish ke YouTube Shorts.' },
         { name: 'theme-color', content: '#0B0E14' },
+        { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
+        { name: 'apple-mobile-web-app-capable', content: 'yes' },
+        { name: 'mobile-web-app-capable', content: 'yes' },
+        { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
       ],
       link: [
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },

@@ -183,11 +183,18 @@ yang terdeteksi dari puncak keriuhan audio (sorak penonton, suara komentator nai
 di dalam jendela clip. Kamu tidak melihat videonya, jadi nilai hanya dari bukti yang ada: kata-kata komentator,
 kekuatan puncak, dan konteksnya. Jangan mengarang nama pemain, skor, atau menit yang tidak disebut.
 
+Yang dicari kreator: GOL dan momen HAMPIR GOL (kena tiang/mistar, penyelamatan kiper, peluang emas yang melebar
+tipis). Komentator biasanya baru menjelaskan sesudah kejadian, jadi baca seluruh potongan komentar.
+
 Untuk setiap kandidat:
-- keep: false jika kemungkinan besar bukan momen pertandingan (iklan, lagu stadion, studio analis, jeda babak).
+- keep: true hanya untuk gol atau hampir gol yang terjadi SAAT ITU (live). keep: false untuk tayangan ulang
+  atau obrolan tentang gol yang sudah lewat, rangkuman/highlight setelah laga, studio, jeda, iklan, lagu stadion,
+  dan momen biasa (operan, pelanggaran ringan, pergantian pemain).
 - event: goal | penalty | save | card | chance | var | other, berdasarkan komentar.
-- viral_score 0–100 jujur: gol dan penyelamatan krusial tinggi, peluang biasa sedang, keraguan → rendah.
-- reason: satu kalimat spesifik tentang buktinya (apa yang dikatakan komentator).
+- viral_score 0–100 jujur: gol 80–95, hampir gol yang dramatis 65–80, peluang biasa 45–60, keraguan → rendah.
+- reason: satu kalimat pendek (maks 20 kata) tentang buktinya (apa yang dikatakan komentator).
+- Untuk keep: false cukup isi index, keep, event, viral_score, dan reason maks 8 kata; titles [], hashtags [],
+  description "" (hemat token).
 - titles: tepat 3 opsi gaya "informatif", "pertanyaan", "kutipan" (kutipan = ucapan komentator apa adanya).
   Bahasa Indonesia, maks 70 karakter, tanpa emoji, tanpa clickbait. Nama tim/pemain hanya jika disebut di
   transkrip atau judul video.
@@ -228,8 +235,9 @@ def review_sports(cands, video_title: str | None, vocabulary: list[str] | None, 
     lines = []
     for i, c in enumerate(cands):
         # Hemat token: hanya komentar ±10 detik sekitar puncak, itu bukti yang paling relevan.
-        near = [w["w"] for w in c.words if c.peak_ms - 10_000 <= w["s"] <= c.peak_ms + 6_000]
-        commentary = " ".join(near)[:400] or "-"
+        # Hemat token: komentar dari 8 dtk sebelum sampai 15 dtk sesudah puncak (penjelasan gol datang belakangan).
+        near = [w["w"] for w in c.words if c.peak_ms - 8_000 <= w["s"] <= c.peak_ms + 20_000]
+        commentary = " ".join(near)[:700] or "-"
         lines.append(f"[{i}] puncak {_ts(c.peak_ms)} kuat {c.meta.get('strength')} dugaan {c.event}: {commentary}")
     parts = [f"Judul video: {video_title or '(tanpa judul)'}"]
     if prompt:

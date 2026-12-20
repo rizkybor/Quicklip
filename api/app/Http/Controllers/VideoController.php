@@ -53,7 +53,11 @@ class VideoController extends Controller
         return response()->noContent();
     }
 
-    /** Mulai analisis AI: reserve kredit dulu supaya user tidak menunggu job yang pasti gagal. */
+    /**
+     * Proses video: reserve kredit dulu supaya user tidak menunggu job yang pasti gagal.
+     * analysis: ai = Claude memilih momen; local = heuristik lokal (audio + kata kunci, tanpa API AI);
+     * manual = hanya siapkan video (+ caption Whisper opsional), kreator memilih titik clip sendiri.
+     */
     public function process(Request $request, SourceVideo $video, CreditService $credits, Pipeline $pipeline)
     {
         $this->ensureOwned($video);
@@ -61,8 +65,10 @@ class VideoController extends Controller
 
         $ws = $this->workspace();
         $data = $request->validate([
-            'duration' => ['required', 'in:15-30,30-60,60-90'],
-            'max_clips' => ['required', 'integer', 'min:1', 'max:20'],
+            'analysis' => ['nullable', 'in:ai,local,manual'],
+            'transcribe' => ['nullable', 'boolean'],
+            'duration' => ['required_unless:analysis,manual', 'in:15-30,30-60,60-90'],
+            'max_clips' => ['required_unless:analysis,manual', 'integer', 'min:1', 'max:20'],
             'prompt' => ['nullable', 'string', 'max:300'],
             'caption_template' => ['nullable', 'in:bold_pop,clean,karaoke,highlight,minimal'],
             // talk = obrolan/podcast (pilih per kalimat); sports = pertandingan sepak bola (puncak momen)
@@ -74,6 +80,11 @@ class VideoController extends Controller
         ]);
         $data['content_type'] ??= 'talk';
         $data['language'] ??= 'auto';
+        $data['analysis'] ??= 'ai';
+        $data['transcribe'] = (bool) ($data['transcribe'] ?? true);
+        if ($data['analysis'] === 'manual') {
+            unset($data['prompt']);
+        }
         if (! empty($data['prompt']) && ! $ws->plan->feature('prompt_clipping')) {
             abort(403, 'Prompt-based clipping tersedia mulai plan Pro.');
         }
@@ -89,7 +100,8 @@ class VideoController extends Controller
             foreach (ProcessingJob::STEPS as $i => $name) {
                 JobStep::create(['processing_job_id' => $job->id, 'name' => $name, 'position' => $i]);
             }
-            $credits->consume($ws, $cost, "Analisis “{$video->title}”", $job);
+            $label = $data['analysis'] === 'manual' ? 'Persiapan clip manual' : 'Analisis';
+            $credits->consume($ws, $cost, "{$label} “{$video->title}”", $job);
             $video->update(['status' => 'processing', 'error' => null]);
 
             return $job;

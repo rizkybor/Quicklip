@@ -7,6 +7,8 @@ const dragging = ref(false)
 const progress = ref<{ name: string; sent: number; total: number } | null>(null)
 const input = ref<HTMLInputElement>()
 const ACCEPT = ['mp4', 'mov', 'mkv', 'webm']
+const narrow = ref(false)
+onMounted(() => { narrow.value = window.matchMedia('(max-width: 639px)').matches })
 const { workspace } = useSession()
 const maxBytes = computed(() => workspace.value?.max_video_bytes || 8 * 1024 ** 3)
 const maxGb = computed(() => Math.round(maxBytes.value / 1024 ** 3))
@@ -93,15 +95,15 @@ function onDrop(e: DragEvent) {
       <div class="relative flex-1 min-w-0">
         <Link2 class="size-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input v-model="link" class="input w-full !pl-9 !border-transparent !bg-transparent focus:!border-line-strong" type="url" inputmode="url"
-          aria-label="Link video YouTube" :placeholder="dragging ? 'Lepas untuk mengunggah' : 'Tempel link YouTube, atau seret video ke sini'" :disabled="importing">
+          aria-label="Link video YouTube" :placeholder="dragging ? 'Lepas untuk mengunggah' : narrow ? 'Tempel link YouTube' : 'Tempel link YouTube, atau seret video ke sini'" :disabled="importing">
       </div>
       <button v-if="link.trim()" class="btn btn-primary btn-sm shrink-0" :disabled="importing">{{ importing ? 'Mengimpor…' : 'Impor' }}</button>
       <span v-else class="h-5 w-px bg-line-strong shrink-0" aria-hidden="true" />
-      <button type="button" class="btn btn-ghost btn-sm shrink-0" @click="input?.click()"><Upload class="size-4" />Unggah file</button>
+      <button type="button" class="btn btn-ghost btn-sm shrink-0" @click="input?.click()"><Upload class="size-4" /><span class="sm:hidden">File</span><span class="hidden sm:inline">Unggah file</span></button>
       <input ref="input" type="file" class="hidden" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mkv"
         @change="(e: any) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = '' }">
     </form>
   </div>
-  <p class="hint text-xs mt-2 px-1">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · video dari link YouTube otomatis mencantumkan channel aslinya</p>
+  <p class="hidden sm:block hint text-xs mt-2 px-1">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · video dari link YouTube otomatis mencantumkan channel aslinya</p>
   </div>
 </template>

@@ -18,9 +18,59 @@ class ClipController extends Controller
         $this->ensureOwned($video);
 
         return ClipResource::collection(
-            $video->clips()->with('publications.channel')->orderByDesc('viral_score')->get()
+            $video->clips()->with('publications.channel')->orderByDesc('manual')->orderByDesc('viral_score')->get()
                 ->each(fn ($c) => $c->setRelation('video', $video))
         );
+    }
+
+    /** Clip manual: kreator menentukan sendiri titik mulai & akhir dari video yang sudah disiapkan. */
+    public function store(Request $request, SourceVideo $video, Pipeline $pipeline)
+    {
+        $this->ensureOwned($video);
+        abort_unless($video->status === 'ready' && $video->proxy_key, 409,
+            'Siapkan video dulu: klik Proses lalu pilih "Manual" (atau proses otomatis).');
+        $data = $request->validate([
+            'start_ms' => ['required', 'integer', 'min:0'],
+            'end_ms' => ['required', 'integer', 'gt:start_ms', 'max:'.$video->duration_sec * 1000],
+            'title' => ['nullable', 'string', 'max:100'],
+        ]);
+        $length = $data['end_ms'] - $data['start_ms'];
+        abort_if($length < 5000 || $length > 180000, 422, 'Durasi clip harus 5 detik sampai 3 menit.');
+
+        $ws = $this->workspace();
+        $lastJob = $video->jobs()->latest()->first();
+        $sports = ($lastJob?->settings['content_type'] ?? null) === 'sports';
+        $words = collect($video->transcript?->words ?? [])
+            ->filter(fn ($w) => $w['s'] >= $data['start_ms'] && $w['e'] <= $data['end_ms'])->pluck('w');
+
+        $clip = Clip::create([
+            'workspace_id' => $ws->id,
+            'source_video_id' => $video->id,
+            'processing_job_id' => $lastJob?->id,
+            'manual' => true,
+            'rank' => (int) $video->clips()->max('rank') + 1,
+            'start_ms' => $data['start_ms'],
+            'end_ms' => $data['end_ms'],
+            'viral_score' => 0,
+            'hook' => Str::limit($words->take(12)->implode(' '), 120) ?: 'Clip manual',
+            'reason' => 'Dipilih manual oleh kreator.',
+            'standalone_context' => true,
+            'title' => $data['title'] ?? null,
+            'description' => $video->withCredit(null),
+            'hashtags' => ['#Shorts'],
+            'title_options' => [],
+            'caption_template' => $lastJob?->settings['caption_template'] ?? $ws->brandKit?->caption_template ?? 'bold_pop',
+            'caption_style' => ['position' => 'bottom', 'uppercase' => false, 'emoji' => false],
+            'crop' => $sports ? ['mode' => 'fit', 'x' => 0.5] : ['mode' => 'center', 'x' => 0.5],
+            'source_credit' => $video->origin === 'youtube',
+            'channel_watermark' => $ws->watermark_text && $ws->watermark_default,
+            'quality' => [],
+            'status' => 'candidate',
+            'render_status' => 'queued',
+        ]);
+        $pipeline->dispatchRender($clip, 'preview');
+
+        return (new ClipResource($clip->load(['video.transcript', 'publications.channel'])))->response()->setStatusCode(201);
     }
 
     public function show(Clip $clip)
