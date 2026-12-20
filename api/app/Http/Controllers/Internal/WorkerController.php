@@ -8,6 +8,7 @@ use App\Models\ProcessingJob;
 use App\Models\SourceVideo;
 use App\Models\Transcript;
 use App\Services\CreditService;
+use App\Services\DescriptionTemplates;
 use App\Services\Media;
 use App\Services\Pipeline;
 use Illuminate\Http\Request;
@@ -69,7 +70,8 @@ class WorkerController
                 break;
 
             case 'transcript':
-                $d = $request->validate(['language' => ['required', 'string'], 'words' => ['required', 'array'], 'speakers' => ['array']]);
+                // Transkrip boleh kosong: laga tanpa komentator & clip manual tetap diproses (gol dari energi audio).
+                $d = $request->validate(['language' => ['required', 'string'], 'words' => ['present', 'array'], 'speakers' => ['array']]);
                 Transcript::updateOrCreate(['source_video_id' => $video->id], $d + ['speakers' => []]);
                 break;
 
@@ -172,6 +174,44 @@ class WorkerController
         return response()->json(['ok' => true]);
     }
 
+    /**
+     * Hasil deskripsi otomatis. Diabaikan bila kreator sudah mengubah deskripsinya sendiri
+     * selama proses berjalan (status tidak lagi "processing").
+     */
+    private function describeEvent(Request $request, Clip $clip)
+    {
+        $d = $request->validate([
+            'type' => ['required', 'in:described,describe_failed'],
+            'description' => ['required_if:type,described', 'nullable', 'string', 'max:4500'],
+            'summary' => ['nullable', 'string', 'max:600'],
+            'hashtags' => ['nullable', 'array', 'max:8'],
+            'hashtags.*' => ['string', 'max:40'],
+            'error' => ['nullable', 'string'],
+        ]);
+        if ($clip->description_status !== 'processing') {
+            return response()->json(['ok' => true, 'ignored' => true]);
+        }
+        if ($d['type'] === 'describe_failed') {
+            // Deskripsi dari template sudah terisi; cukup catat kenapa AI tidak dipakai.
+            $clip->update(['description_status' => 'done', 'description_error' => mb_substr((string) ($d['error'] ?? ''), 0, 300) ?: null]);
+
+            return response()->json(['ok' => true]);
+        }
+        $hashtags = collect([...($clip->hashtags ?? []), ...($d['hashtags'] ?? [])])
+            ->map(fn ($t) => '#'.ltrim(str_replace(' ', '', $t), '#'))
+            ->unique(fn ($t) => mb_strtolower($t))->take(6)->values()->all();
+        $clip->update([
+            'description' => $clip->video->withCredit($d['description']),
+            'summary' => $clip->summary ?: ($d['summary'] ?? null),
+            'hashtags' => $hashtags,
+            'description_status' => 'done',
+            'description_source' => 'ai',
+            'description_error' => null,
+        ]);
+
+        return response()->json(['ok' => true]);
+    }
+
     private function dubEvent(Request $request, Clip $clip)
     {
         if ($request->input('type') === 'dub_failed') {
@@ -247,6 +287,16 @@ class WorkerController
                 // Ejaan nama (pemain, merek) dari kosakata workspace + kata kunci niche video.
                 'vocabulary' => array_values(array_unique(array_merge($ws->custom_vocabulary ?? [], $video->niche['keywords'] ?? []))),
             ] : null,
+            // Untuk deskripsi otomatis: metadata clip + niche + variabel template.
+            'describe' => [
+                'title' => $clip->title,
+                'hook' => $clip->hook,
+                'summary' => $clip->summary,
+                'hashtags' => $clip->hashtags ?? [],
+                'niche' => $video->niche ? collect($video->niche)->only(['niche', 'sub_niche', 'audience', 'keywords'])->all() : null,
+                'source_channel' => $video->source_channel_title,
+                'vars' => app(DescriptionTemplates::class)->variablesFor($clip),
+            ],
             'media_root' => Media::path(''),
         ]);
     }
@@ -336,6 +386,9 @@ class WorkerController
         }
         if (in_array($request->input('type'), ['dub_transcribed', 'dub_failed'], true)) {
             return $this->dubEvent($request, $clip);
+        }
+        if (in_array($request->input('type'), ['described', 'describe_failed'], true)) {
+            return $this->describeEvent($request, $clip);
         }
         $d = $request->validate([
             'type' => ['required', 'in:rendering,rendered,failed'],

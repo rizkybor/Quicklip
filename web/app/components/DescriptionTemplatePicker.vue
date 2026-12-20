@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { LayoutTemplate } from 'lucide-vue-next'
-const props = defineProps<{ vars: Record<string, string>; current?: string | null; credit?: string | null }>()
-const emit = defineEmits<{ apply: [string] }>()
+import { LayoutTemplate, Sparkles } from 'lucide-vue-next'
+const props = defineProps<{ vars: Record<string, string>; current?: string | null; credit?: string | null; busy?: boolean }>()
+const emit = defineEmits<{ apply: [string]; auto: [string] }>()
 const templates = useDescriptionTemplates()
 const toast = useToast()
 const picked = ref('')
@@ -33,6 +33,9 @@ function apply() {
       </select>
       <button type="button" class="btn shrink-0" :disabled="!preview" @click="apply">Pakai</button>
     </div>
+    <button type="button" class="btn btn-primary btn-sm" :disabled="!selected || busy" @click="emit('auto', picked)">
+      <Sparkles class="size-4" />{{ busy ? 'Sedang menulis…' : 'Isi otomatis dengan AI' }}</button>
+    <p class="hint text-xs">AI menulis deskripsi mengikuti template ini dari isi clip. Bila AI belum tersambung, deskripsi diisi dari template.</p>
     <p v-if="selected?.hint" class="hint text-xs">{{ selected.hint }}</p>
     <pre v-if="preview" class="text-[12px] leading-[18px] whitespace-pre-wrap font-[inherit] rounded bg-surface-muted p-2.5 max-h-40 overflow-y-auto text-muted">{{ preview }}</pre>
     <NuxtLink to="/app/settings#templates" class="hint text-xs underline self-start">Kelola template saya</NuxtLink>

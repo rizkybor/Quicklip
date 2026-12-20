@@ -61,6 +61,10 @@ def test_caption_chunks_break_at_sentence_end():
 
 def test_crop_box_matches_css_object_position():
     assert crop_box(1280, 720, 0.5) == (404, 718, 438, 0)
+    # zoom 2× di kanan-bawah: area crop separuh, menempel tepi kanan & bawah
+    cw, ch, x, y = crop_box(1280, 720, 1.0, 1.0, 2)
+    assert (cw, ch) == (202, 358) and x + cw == 1280 and y + ch == 720
+    assert crop_box(1280, 720, 0.5, 0.0, 9)[0] == crop_box(1280, 720, 0.5, 0.0, 3)[0]  # zoom dibatasi 3×
     assert crop_box(1280, 720, 0.0)[2] == 0
     w, _, x, _ = crop_box(1280, 720, 1.0)
     assert x + w <= 1280

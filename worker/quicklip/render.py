@@ -29,27 +29,69 @@ def ingest(src: Path, out_dir: Path, duration: float, on_progress: Optional[Call
     return {"proxy": proxy, "audio": audio, "thumb": thumb}
 
 
-def crop_box(w: int, h: int, cx: float) -> tuple[int, int, int, int]:
-    """Crop 9:16 dengan posisi horizontal cx (0 = kiri, 0,5 = tengah, 1 = kanan), semantik sama
-    dengan CSS object-position di editor. Fallback face-tracking: tengah."""
-    cw = min(w, int(h * 9 / 16)) // 2 * 2
-    ch = min(h, int(cw * 16 / 9)) // 2 * 2
-    x = int(max(0.0, min(1.0, cx)) * (w - cw)) // 2 * 2
-    y = (h - ch) // 2 // 2 * 2
+def _even(v: float) -> int:
+    return max(2, int(v) // 2 * 2)
+
+
+def _clamp(v, lo: float, hi: float, default: float) -> float:
+    try:
+        return max(lo, min(hi, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def crop_box(w: int, h: int, cx: float, cy: float = 0.5, zoom: float = 1.0) -> tuple[int, int, int, int]:
+    """Area sumber yang dipakai mode "isi layar" (portrait penuh 9:16).
+
+    cx/cy = posisi (0 = kiri/atas, 0,5 = tengah, 1 = kanan/bawah), semantik sama dengan CSS
+    object-position di editor. zoom 1–3 memperbesar (area crop mengecil)."""
+    z = _clamp(zoom, 1, 3, 1)
+    cw0 = min(w, h * 9 / 16)
+    cw = _even(cw0 / z)
+    ch = _even(min(h, cw * 16 / 9))
+    x = int(_clamp(cx, 0, 1, 0.5) * (w - cw)) // 2 * 2
+    y = int(_clamp(cy, 0, 1, 0.5) * (h - ch)) // 2 * 2
     return cw, ch, x, y
+
+
+def fit_box(w: int, h: int, W: int, H: int, cx: float, cy: float, zoom: float) -> tuple[int, int, int, int, int, int]:
+    """Mode "seluruh frame": video selebar layar (zoom 1) atau diperbesar sampai 3×.
+
+    Hasil: area sumber (cw, ch, x, y), tinggi video di layar (fh) dan posisi atasnya (top).
+    Rumus sama dengan pratinjau editor: elemen video selebar W×zoom, digeser cx/cy."""
+    z = _clamp(zoom, 1, 3, 1)
+    s = W * z / w  # piksel keluaran per piksel sumber
+    cw = _even(w / z)
+    ch = _even(min(h, H / s))
+    x = int(_clamp(cx, 0, 1, 0.5) * (w - cw)) // 2 * 2
+    y = int(_clamp(cy, 0, 1, 0.5) * (h - ch)) // 2 * 2
+    # Sudah setinggi layar → pas H (tanpa sisa garis latar akibat pembulatan genap).
+    fh = H if h * s >= H else min(H, _even(ch * s))
+    top = int(_clamp(cy, 0, 1, 0.5) * (H - fh)) // 2 * 2
+    return cw, ch, x, y, fh, top
 
 
 def video_filter(crop: dict, src_w: int, src_h: int, W: int, H: int) -> str:
     """Filter ffmpeg untuk mengubah video sumber jadi 9:16, berlabel keluaran [v].
-    mode "fit": seluruh frame (mis. lapangan sepak bola) di tengah, latar = versi crop yang di-blur."""
-    cw, ch, x, y = crop_box(src_w, src_h, float(crop.get("x", 0.5)))
+
+    mode "fit": seluruh frame (mis. lapangan sepak bola), latar = versi crop yang di-blur atau hitam.
+    mode lain: portrait penuh (crop), bisa digeser (x, y) dan di-zoom."""
+    cx, cy, zoom = crop.get("x", 0.5), crop.get("y", 0.5), crop.get("zoom", 1)
     if crop.get("mode") == "fit":
+        cw, ch, x, y, fh, top = fit_box(src_w, src_h, W, H, cx, cy, zoom)
+        fg = f"crop={cw}:{ch}:{x}:{y},scale={W}:{fh}:flags=lanczos"
+        if fh >= H:
+            return f"[0:v]{fg},fps=30,setsar=1[v]"
+        if crop.get("bg") == "black":
+            return f"[0:v]{fg},pad={W}:{H}:0:{top}:black,fps=30,setsar=1[v]"
+        bw, bh, bx, by = crop_box(src_w, src_h, cx)
         return (
             f"[0:v]split=2[bgsrc][fgsrc];"
-            f"[bgsrc]crop={cw}:{ch}:{x}:{y},scale={W // 4}:{H // 4},gblur=sigma=12,scale={W}:{H},eq=brightness=-0.12[bg];"
-            f"[fgsrc]scale={W}:-2:flags=lanczos[fg];"
-            f"[bg][fg]overlay=0:(main_h-overlay_h)/2,fps=30,setsar=1[v]"
+            f"[bgsrc]crop={bw}:{bh}:{bx}:{by},scale={W // 4}:{H // 4},gblur=sigma=12,scale={W}:{H},eq=brightness=-0.12[bg];"
+            f"[fgsrc]{fg}[fg];"
+            f"[bg][fg]overlay=0:{top},fps=30,setsar=1[v]"
         )
+    cw, ch, x, y = crop_box(src_w, src_h, cx, cy, zoom)
     return f"[0:v]crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,fps=30,setsar=1[v]"
 
 

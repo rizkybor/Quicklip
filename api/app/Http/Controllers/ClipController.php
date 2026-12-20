@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Resources\ClipResource;
 use App\Models\Clip;
 use App\Models\SourceVideo;
+use App\Services\DescriptionTemplates;
 use App\Services\Media;
 use App\Services\MediaProbe;
 use App\Services\Pipeline;
@@ -73,6 +74,7 @@ class ClipController extends Controller
             'render_status' => 'queued',
         ]);
         $pipeline->dispatchRender($clip, 'preview');
+        $this->autoDescribe($clip, $pipeline);
 
         return (new ClipResource($clip->load(['video.transcript', 'publications.channel'])))->response()->setStatusCode(201);
     }
@@ -111,6 +113,9 @@ class ClipController extends Controller
             'crop' => ['sometimes', 'array'],
             'crop.x' => ['sometimes', 'numeric', 'between:0,1'],
             'crop.mode' => ['sometimes', 'in:center,manual,face,fit'],
+            'crop.y' => ['sometimes', 'numeric', 'between:0,1'],
+            'crop.zoom' => ['sometimes', 'numeric', 'between:1,3'],
+            'crop.bg' => ['sometimes', 'in:blur,black'],
             'title' => ['sometimes', 'nullable', 'string', 'max:100'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'hashtags' => ['sometimes', 'array', 'max:15'],
@@ -127,6 +132,11 @@ class ClipController extends Controller
         ]);
         if (array_key_exists('description', $data)) {
             $data['description'] = $clip->video->withCredit($data['description']);
+            // Kreator mengubah deskripsi sendiri: hasil otomatis yang masih diproses tidak lagi menimpanya.
+            if ($data['description'] !== $clip->description) {
+                $data['description_source'] = 'manual';
+                $data['description_status'] = $clip->description_status === 'processing' ? null : $clip->description_status;
+            }
         }
 
         if ($clip->isMerged() || isset($data['segments'])) {
@@ -191,6 +201,42 @@ class ClipController extends Controller
     }
 
     /** Terjemahkan caption clip ke Bahasa Indonesia (dikerjakan worker, satu panggilan Claude). */
+    /**
+     * Isi deskripsi otomatis mengikuti template pilihan: langsung diisi dari template, lalu worker
+     * meminta Claude menulis ulang yang lebih natural bila tersambung.
+     */
+    public function describe(Request $request, Clip $clip, Pipeline $pipeline)
+    {
+        $this->ensureOwned($clip);
+        $data = $request->validate(['template_id' => ['nullable', 'string', 'max:64']]);
+        abort_if($clip->description_status === 'processing', 409, 'Deskripsi sedang dibuat.');
+        $template = app(DescriptionTemplates::class)->find($clip->workspace, $data['template_id'] ?? null);
+        abort_unless($template, 422, 'Template deskripsi tidak ditemukan.');
+
+        $this->autoDescribe($clip, $pipeline, $template);
+
+        return new ClipResource($clip->load(['video.transcript', 'publications.channel']));
+    }
+
+    /**
+     * @param  array{body: string}|null  $template
+     */
+    private function autoDescribe(Clip $clip, Pipeline $pipeline, ?array $template = null): void
+    {
+        $templates = app(DescriptionTemplates::class);
+        $template ??= $templates->find($clip->workspace);
+        if (! $template) {
+            return;
+        }
+        $clip->update([
+            'description' => $clip->video->withCredit($templates->fillFor($clip, $template)),
+            'description_status' => 'processing',
+            'description_source' => 'template',
+            'description_error' => null,
+        ]);
+        $pipeline->dispatchDescribe($clip, $template['body']);
+    }
+
     public function translate(Clip $clip, Pipeline $pipeline)
     {
         $this->ensureOwned($clip);
@@ -371,6 +417,7 @@ class ClipController extends Controller
             'render_status' => 'queued',
         ]);
         $pipeline->dispatchRender($clip, 'preview');
+        $this->autoDescribe($clip, $pipeline);
 
         return (new ClipResource($clip->load(['video.transcript', 'publications.channel'])))->response()->setStatusCode(201);
     }

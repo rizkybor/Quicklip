@@ -57,6 +57,11 @@ class YoutubeImportTest extends TestCase
                 $this->log[] = ['dub', $clip->id];
             }
 
+            public function dispatchDescribe($clip, string $template): void
+            {
+                $this->log[] = ['describe', $clip->id, $template];
+            }
+
             public function dispatchNiche($video, string $mode): void
             {
                 $this->log[] = ['niche', $video->id, $mode];
@@ -544,6 +549,9 @@ class YoutubeImportTest extends TestCase
         $this->assertSame('manual', $settings['analysis']);
         $this->assertFalse($settings['transcribe']);
         $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        // video tanpa ucapan (mis. laga tanpa komentator) → transkrip kosong tetap diterima
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'transcript', 'language' => 'en', 'words' => []], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'transcript', 'language' => 'en'], $this->worker())->assertUnprocessable();
         $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
 
         $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 3000], $auth)->assertUnprocessable();
@@ -564,6 +572,73 @@ class YoutubeImportTest extends TestCase
         $list = $this->getJson("/api/videos/{$videoId}/clips", $auth)->assertOk()->json('data');
         $this->assertSame([true, false], array_column($list, 'manual'));
         $this->assertSame($clipId, $list[0]['id']);
+    }
+
+    public function test_description_is_filled_from_template_then_rewritten_by_ai_when_connected(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual'], $auth)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+
+        // clip manual langsung punya deskripsi dari template pertama, lalu AI diminta menulis ulang
+        $clip = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000, 'title' => 'Gol salto di menit akhir'], $auth)
+            ->assertCreated()->assertJsonPath('data.description_auto.status', 'processing')
+            ->assertJsonPath('data.description_auto.source', 'template');
+        $id = $clip->json('data.id');
+        $this->assertStringStartsWith("Gol salto di menit akhir\n\n#Shorts", $clip->json('data.description'));
+        $this->assertSame(1, substr_count($clip->json('data.description'), 'Sumber video asli: Ngobrol Bola'));
+        $this->assertContains(['describe', $id, "{judul}\n\n{ringkasan}\n\n{hashtag}"], $this->dispatched);
+        $this->assertSame('Gol salto di menit akhir', $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('describe.vars.judul'));
+
+        $this->postJson("/api/internal/clips/{$id}/events", [
+            'type' => 'described', 'description' => "Gol salto di menit akhir\n\nSundulan balik yang menutup laga.\n\n#Shorts #golsalto",
+            'summary' => 'Sundulan balik yang menutup laga.', 'hashtags' => ['#GolSalto', 'Ligue 1'],
+        ], $this->worker())->assertOk();
+        $c = $this->getJson("/api/clips/{$id}", $auth)->assertJsonPath('data.description_auto.status', 'done')
+            ->assertJsonPath('data.description_auto.source', 'ai')->assertJsonPath('data.summary', 'Sundulan balik yang menutup laga.');
+        $this->assertStringContainsString('Sundulan balik', $c->json('data.description'));
+        $this->assertStringContainsString('Sumber video asli: Ngobrol Bola', $c->json('data.description'));
+        $this->assertSame(['#Shorts', '#GolSalto', '#Ligue1'], $c->json('data.hashtags'));
+
+        // Claude tidak tersambung → deskripsi template tetap dipakai, alasannya dicatat
+        $this->postJson("/api/clips/{$id}/describe", ['template_id' => 'tidak-ada'], $auth)->assertUnprocessable();
+        $this->postJson("/api/clips/{$id}/describe", ['template_id' => 'seo'], $auth)->assertOk()->assertJsonPath('data.description_auto.status', 'processing');
+        $this->postJson("/api/clips/{$id}/describe", [], $auth)->assertStatus(409);
+        $this->postJson("/api/internal/clips/{$id}/events", ['type' => 'describe_failed', 'error' => 'Memakai template: Kredensial Claude belum ada.'], $this->worker())->assertOk();
+        $this->getJson("/api/clips/{$id}", $auth)->assertJsonPath('data.description_auto.status', 'done')
+            ->assertJsonPath('data.description_auto.source', 'template')
+            ->assertJsonPath('data.description_auto.error', 'Memakai template: Kredensial Claude belum ada.');
+
+        // kreator menulis sendiri selama AI bekerja → hasil AI tidak menimpa
+        $this->postJson("/api/clips/{$id}/describe", [], $auth)->assertOk();
+        $this->patchJson("/api/clips/{$id}", ['description' => 'Tulisan saya sendiri'], $auth)->assertOk()
+            ->assertJsonPath('data.description_auto.source', 'manual');
+        $this->postJson("/api/internal/clips/{$id}/events", ['type' => 'described', 'description' => 'Versi AI'], $this->worker())
+            ->assertOk()->assertJsonPath('ignored', true);
+        $this->assertStringStartsWith('Tulisan saya sendiri', $this->getJson("/api/clips/{$id}", $auth)->json('data.description'));
+    }
+
+    public function test_video_view_can_be_full_portrait_zoomed_and_moved(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual'], $auth)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+        $id = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000], $auth)->json('data.id');
+
+        $crop = ['mode' => 'manual', 'x' => 0.2, 'y' => 0.3, 'zoom' => 1.8];
+        $this->patchJson("/api/clips/{$id}", ['crop' => $crop], $auth)->assertOk()->assertJsonPath('data.crop.zoom', 1.8);
+        $this->assertEquals($crop, $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.crop'));
+        $this->assertContains(['render', $id, 'preview'], $this->dispatched);
+
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['mode' => 'fit', 'bg' => 'black']], $auth)->assertOk()
+            ->assertJsonPath('data.crop.mode', 'fit')->assertJsonPath('data.crop.bg', 'black')->assertJsonPath('data.crop.zoom', 1.8);
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['zoom' => 4]], $auth)->assertUnprocessable();
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['y' => 1.5]], $auth)->assertUnprocessable();
+        $this->patchJson("/api/clips/{$id}", ['crop' => ['bg' => 'pink']], $auth)->assertUnprocessable();
     }
 
     public function test_uploaded_videos_have_no_source_credit(): void

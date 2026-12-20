@@ -15,7 +15,7 @@ class ClipResource extends JsonResource
     public function toArray(Request $request): array
     {
         $guard = app(SlopGuard::class);
-        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store', 'clips.merge', 'clips.dub', 'clips.dub.destroy');
+        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store', 'clips.merge', 'clips.dub', 'clips.dub.destroy', 'clips.describe');
 
         return [
             'id' => $this->id,
@@ -36,6 +36,11 @@ class ClipResource extends JsonResource
             'title' => $this->title,
             'description' => $this->description,
             'summary' => $this->summary,
+            'description_auto' => [
+                'status' => $this->description_status,
+                'source' => $this->description_source,
+                'error' => $this->description_error,
+            ],
             'hashtags' => $this->hashtags,
             'title_options' => $this->title_options,
             'caption_template' => $this->caption_template,
