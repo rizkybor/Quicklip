@@ -53,10 +53,39 @@ def video_filter(crop: dict, src_w: int, src_h: int, W: int, H: int) -> str:
     return f"[0:v]crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,fps=30,setsar=1[v]"
 
 
+def audio_mix(duration: float, has_source_audio: bool, source_volume: int = 100,
+              music: dict | None = None, source_channels: int = 2) -> tuple[str | None, str | None]:
+    """Filter audio + label output. Musik = input ke-2 (sudah di-loop & di-seek di argumen input).
+
+    Volume dalam persen (0–100) → gain linear. Musik diberi fade-in 0,5 dtk dan fade-out 1,5 dtk
+    supaya tidak terpotong kasar di ujung clip. (None, "0:a?") = salin audio asli apa adanya.
+    """
+    sv = max(0, min(100, int(source_volume))) / 100
+    if not music:
+        if not has_source_audio:
+            return None, None
+        if sv == 1:
+            return None, "0:a?"
+        return f"[0:a]volume={sv:.2f}[a]", "[a]"
+    mv = max(0, min(100, int(music.get("volume", 25)))) / 100
+    fade_out = min(1.5, duration / 3)
+    bg = (f"[2:a]atrim=0:{duration:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,"
+          f"volume={mv:.2f},afade=t=in:d={min(0.5, duration / 4):.2f},"
+          f"afade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.2f}")
+    if not has_source_audio or sv == 0:
+        return bg + "[a]", "[a]"
+    return (bg + "[m];"
+            # mono → stereo lewat pan (bukan aformat, yang menurunkan level 3 dB)
+            f"[0:a]aresample=48000,{'pan=stereo|c0=c0|c1=c0' if source_channels == 1 else 'aformat=channel_layouts=stereo'},"
+            f"volume={sv:.2f}[s];"
+            "[s][m]amix=inputs=2:duration=first:normalize=0[a]"), "[a]"
+
+
 def render_clip(src: Path, out: Path, start_ms: int, end_ms: int, words: list[dict], *, height: int,
                 template: str, style: dict, crop: dict, watermark: bool, brand: dict | None,
                 preview: bool, credit: str | None = None, channel_mark: str | None = None,
-                mark_style: dict | None = None,
+                mark_style: dict | None = None, music: dict | None = None, music_path: Path | None = None,
+                source_volume: int = 100,
                 on_progress: Optional[Callable[[float], None]] = None) -> dict:
     info = ffmpeg.probe(src)
     W, H = (height * 9 // 16) // 2 * 2, height
@@ -71,10 +100,14 @@ def render_clip(src: Path, out: Path, start_ms: int, end_ms: int, words: list[di
             video_filter(crop, info["width"], info["height"], W, H) + ";"
             f"[1:v]format=rgba,fps=30[c];[v][c]overlay=0:0:shortest=0:eof_action=pass,format=yuv420p[o]"
         )
+        use_music = music if (music and music_path and music_path.exists()) else None
+        af, a_out = audio_mix(duration, info.get("has_audio", True), source_volume, use_music, info.get("audio_channels", 2))
+        music_in = (["-stream_loop", "-1", "-ss", f"{use_music.get('offset_ms', 0) / 1000:.3f}", "-i", str(music_path)]
+                    if use_music else [])
         ffmpeg.run(
             ["-ss", f"{start_ms / 1000:.3f}", "-t", f"{duration:.3f}", "-i", str(src),
-             "-f", "concat", "-safe", "0", "-i", str(concat),
-             "-filter_complex", vf, "-map", "[o]", "-map", "0:a?",
+             "-f", "concat", "-safe", "0", "-i", str(concat), *music_in,
+             "-filter_complex", vf + (";" + af if af else ""), "-map", "[o]", *(["-map", a_out] if a_out else []),
              "-c:v", "libx264", "-preset", "veryfast" if preview else "medium", "-crf", "26" if preview else "20",
              "-r", "30", "-c:a", "aac", "-b:a", "128k" if not preview else "96k", "-ar", "48000",
              "-t", f"{duration:.3f}", "-movflags", "+faststart", str(tmp)],

@@ -188,6 +188,12 @@ class WorkerController
                 'source_credit' => $clip->source_credit ? $video->sourceCredit()['overlay'] ?? null : null,
                 'channel_watermark' => $clip->channel_watermark ? $ws->watermark_text : null,
                 'channel_watermark_style' => $ws->watermarkStyle(),
+                'music' => ($track = $clip->musicTrack) ? [
+                    'key' => $track->storage_key,
+                    'volume' => $clip->music_volume,
+                    'offset_ms' => $clip->music_offset_ms % max(1000, $track->duration_sec * 1000),
+                ] : null,
+                'source_volume' => $clip->source_volume,
             ],
             'media_root' => Media::path(''),
         ]);

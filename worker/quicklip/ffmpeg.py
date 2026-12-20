@@ -20,6 +20,8 @@ def probe(path: Path) -> dict:
     data = json.loads(out.stdout)
     video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
     return {
+        "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", [])),
+        "audio_channels": next((int(s.get("channels") or 0) for s in data.get("streams", []) if s.get("codec_type") == "audio"), 0),
         "duration": float(data.get("format", {}).get("duration", 0)),
         "width": int(video.get("width", 0)),
         "height": int(video.get("height", 0)),

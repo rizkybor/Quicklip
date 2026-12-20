@@ -8,6 +8,7 @@ use App\Services\Media;
 use App\Services\Pipeline;
 use Database\Seeders\PlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -263,6 +264,60 @@ class YoutubeImportTest extends TestCase
         $this->postJson("/api/internal/clips/{$clipId}/events", ['type' => 'translation_failed', 'error' => 'Kredensial Claude belum ada.'], $this->worker())->assertOk();
         $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.translation_status', 'failed')
             ->assertJsonPath('data.translation_error', 'Kredensial Claude belum ada.')->assertJsonPath('data.words.1.w', 'gemilang!');
+    }
+
+    public function test_background_music_is_optional_with_adjustable_volume(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['duration' => '15-30', 'max_clips' => 3], $auth)->json('data.id');
+        $clipId = $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'clips', 'clips' => [[
+            'start_ms' => 0, 'end_ms' => 5000, 'viral_score' => 80, 'hook' => 'Gol',
+        ]]], $this->worker())->json('clips.0.id');
+
+        // default: tanpa backsound, suara asli 100%
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.music_track_id', null)->assertJsonPath('data.source_volume', 100);
+        $this->assertNull($this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render.music'));
+
+        // unggah ke pustaka; file bukan audio ditolak
+        $this->post('/api/music', ['file' => UploadedFile::fake()->create('catatan.txt', 1)], $auth + ['Accept' => 'application/json'])
+            ->assertUnprocessable()->assertJsonValidationErrors('file');
+        $this->post('/api/music', ['file' => UploadedFile::fake()->createWithContent('rusak.mp3', 'bukan audio')], $auth + ['Accept' => 'application/json'])
+            ->assertUnprocessable();
+        $song = new UploadedFile(base_path('tests/fixtures/song.mp3'), 'Lagu Semangat.mp3', 'audio/mpeg', null, true);
+        $track = $this->post('/api/music', ['file' => $song], $auth + ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonPath('data.name', 'Lagu Semangat')->assertJsonPath('data.duration_sec', 3)->json('data.id');
+        $this->getJson('/api/music', $auth)->assertJsonCount(1, 'data');
+
+        // pasang di clip + atur volume → render ulang preview
+        $this->patchJson("/api/clips/{$clipId}", ['music_track_id' => $track, 'music_volume' => 40, 'source_volume' => 70, 'music_offset_ms' => 4500], $auth)
+            ->assertOk()->assertJsonPath('data.music_volume', 40)->assertJsonPath('data.source_volume', 70);
+        $this->assertContains(['render', $clipId, 'preview'], $this->dispatched);
+        $render = $this->getJson("/api/internal/clips/{$clipId}", $this->worker())->json('render');
+        $this->assertSame(40, $render['music']['volume']);
+        $this->assertSame(1500, $render['music']['offset_ms']); // 4,5 dtk di lagu 3 dtk → berputar ke 1,5 dtk
+        $this->assertSame(70, $render['source_volume']);
+        $this->assertFileExists(Media::path(\App\Models\MusicTrack::find($track)->storage_key));
+
+        $this->patchJson("/api/clips/{$clipId}", ['music_volume' => 101], $auth)->assertUnprocessable();
+        $this->patchJson("/api/clips/{$clipId}", ['music_track_id' => '00000000-0000-0000-0000-000000000000'], $auth)->assertUnprocessable();
+
+        // workspace lain tidak bisa memakai atau menghapus lagu ini
+        $this->app['auth']->forgetGuards(); // guard menyimpan user dari request sebelumnya
+        $other = ['Authorization' => 'Bearer '.$this->postJson('/api/auth/register', ['name' => 'Lain', 'email' => 'lain@example.com', 'password' => 'rahasia123'])->json('token')];
+        $this->app["auth"]->forgetGuards();
+        $this->deleteJson("/api/music/{$track}", [], $other)->assertNotFound();
+        $this->app["auth"]->forgetGuards();
+
+        // matikan backsound per clip
+        $this->patchJson("/api/clips/{$clipId}", ['music_track_id' => null], $auth)->assertOk()->assertJsonPath('data.music_track_id', null);
+        $this->patchJson("/api/clips/{$clipId}", ['music_track_id' => $track], $auth)->assertOk();
+
+        // hapus dari pustaka → clip kembali tanpa backsound, file ikut terhapus
+        $key = \App\Models\MusicTrack::find($track)->storage_key;
+        $this->deleteJson("/api/music/{$track}", [], $auth)->assertNoContent();
+        $this->getJson("/api/clips/{$clipId}", $auth)->assertJsonPath('data.music_track_id', null);
+        $this->assertFileDoesNotExist(Media::path($key));
     }
 
     public function test_uploaded_videos_have_no_source_credit(): void

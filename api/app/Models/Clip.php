@@ -67,6 +67,11 @@ class Clip extends Model
         };
     }
 
+    public function musicTrack()
+    {
+        return $this->belongsTo(MusicTrack::class);
+    }
+
     /**
      * Kata caption aktif di dalam rentang clip, dengan edit user diterapkan.
      * Tanpa padding dan caption_language "id": kata terjemahan (indeks "t{n}"). Dengan padding

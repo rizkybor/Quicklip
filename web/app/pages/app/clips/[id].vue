@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -15,6 +15,9 @@ const exporting = ref(false)
 const publishOpen = ref(false)
 const editing = ref<number | string | null>(null)
 const translating = ref(false)
+const music = useMusic()
+const bgm = ref<HTMLAudioElement>()
+const musicInput = ref<HTMLInputElement>()
 const editText = ref('')
 
 const video = ref<HTMLVideoElement>()
@@ -27,7 +30,7 @@ let raf = 0
 useHead(() => ({ title: `${clip.value?.title || 'Editor clip'} · Quicklip` }))
 
 // ───────── data ─────────
-const EDITABLE = ['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'title', 'description', 'hashtags'] as const
+const EDITABLE = ['start_ms', 'end_ms', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags'] as const
 
 function resetDraft(c: any) {
   for (const k of EDITABLE) draft[k] = JSON.parse(JSON.stringify(c[k] ?? (k === 'caption_overrides' ? {} : null)))
@@ -65,6 +68,9 @@ const dirty = computed(() => {
     || JSON.stringify(draft.crop) !== JSON.stringify(clip.value.crop)
     || !!draft.source_credit !== !!clip.value.source_credit
     || draft.caption_language !== clip.value.caption_language
+    || (draft.music_track_id ?? null) !== (clip.value.music_track_id ?? null)
+    || draft.music_volume !== clip.value.music_volume || draft.source_volume !== clip.value.source_volume
+    || draft.music_offset_ms !== clip.value.music_offset_ms
     || !!draft.channel_watermark !== !!clip.value.channel_watermark
     || Object.keys(draft.caption_overrides).length > 0
     || (draft.title ?? '') !== (clip.value.title ?? '') || (draft.description ?? '') !== (clip.value.description ?? '')
@@ -81,7 +87,7 @@ async function save(silent = false) {
   try {
     const body: any = {
       start_ms: draft.start_ms, end_ms: draft.end_ms, caption_template: draft.caption_template,
-      caption_style: draft.caption_style, crop: draft.crop, source_credit: !!draft.source_credit, caption_language: draft.caption_language, channel_watermark: !!draft.channel_watermark, title: draft.title || null,
+      caption_style: draft.caption_style, crop: draft.crop, source_credit: !!draft.source_credit, caption_language: draft.caption_language, music_track_id: draft.music_track_id || null, music_volume: draft.music_volume, source_volume: draft.source_volume, music_offset_ms: draft.music_offset_ms, channel_watermark: !!draft.channel_watermark, title: draft.title || null,
       description: draft.description || null, hashtags: parseTags(draft.hashtagsText),
     }
     if (Object.keys(draft.caption_overrides).length) body.caption_overrides = draft.caption_overrides
@@ -169,6 +175,39 @@ function commitEdit(w: any) {
   if (t && t !== w.w) draft.caption_overrides[w.i] = t
   else delete draft.caption_overrides[w.i]
   editing.value = null
+}
+
+// ───────── backsound (opsional) ─────────
+const track = computed(() => music.tracks.value.find(t => t.id === draft.music_track_id) || null)
+onMounted(() => music.load().catch(() => {}))
+
+/** Posisi lagu (detik) untuk waktu video ms: offset + jarak dari awal clip, berputar seperti di render. */
+function musicPos(ms: number) {
+  const dur = track.value?.duration_sec || 1
+  return (((draft.music_offset_ms || 0) + Math.max(0, ms - draft.start_ms)) / 1000) % dur
+}
+function syncBgm() {
+  const a = bgm.value
+  if (!a || !track.value) return
+  a.volume = (draft.music_volume ?? 25) / 100
+  if (Math.abs(a.currentTime - musicPos(nowMs.value)) > 0.25) a.currentTime = musicPos(nowMs.value)
+  if (playing.value && a.paused) a.play().catch(() => {})
+  if (!playing.value && !a.paused) a.pause()
+}
+watch([playing, () => draft.music_track_id, () => draft.music_offset_ms], () => nextTick(syncBgm))
+watch(() => draft.music_volume, v => { if (bgm.value) bgm.value.volume = (v ?? 25) / 100 })
+watch(() => draft.source_volume, v => { if (video.value) video.value.volume = (v ?? 100) / 100 }, { immediate: true })
+watch(video, v => { if (v) v.volume = (draft.source_volume ?? 100) / 100 })
+
+async function pickMusicFile(e: any) {
+  const f = e.target.files?.[0]
+  e.target.value = ''
+  if (!f) return
+  try {
+    const t = await music.upload(f)
+    draft.music_track_id = t.id
+    toast.success('Backsound ditambahkan', `${t.name} dipasang di clip ini. Simpan untuk merender ulang.`)
+  } catch (err: any) { toast.error('Gagal mengunggah backsound', err.message) }
 }
 
 // ───────── terjemahan caption ─────────
@@ -285,7 +324,7 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           <video v-if="clip.video?.proxy_url" ref="video" :src="clip.video.proxy_url" class="relative size-full"
             :class="fitMode ? 'object-contain' : 'object-cover'"
             :style="fitMode ? undefined : { objectPosition: `${(draft.crop?.x ?? 0.5) * 100}% 50%` }" playsinline preload="auto"
-            @loadedmetadata="onMeta" @play="playing = true" @pause="playing = false; tick()" @seeked="tick" @click="toggle" />
+            @loadedmetadata="onMeta" @play="playing = true" @pause="playing = false; tick()" @seeked="tick(); syncBgm()" @click="toggle" />
           <div v-else class="absolute inset-0 grid place-items-center p-6 text-center hint">Video sumber sudah dihapus (lewat masa retensi). Clip final tetap bisa didownload.</div>
           <CaptionOverlay :words="clipWords" :time-ms="nowMs" :template="draft.caption_template" :style-opts="draft.caption_style"
             :active-color="clip.video?.brand?.active" />
@@ -394,6 +433,30 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
               @input="(e: any) => draft.crop = { ...draft.crop, x: +e.target.value, mode: 'manual' }">
             <span class="hint text-xs">Deteksi wajah belum aktif; geser untuk memusatkan pembicara.</span>
           </label>
+        </div>
+
+        <div class="p-4 flex flex-col gap-3 border-b border-line">
+          <h2 class="eyebrow">Backsound</h2>
+          <audio v-if="track?.url" ref="bgm" :src="track.url" loop preload="auto" class="hidden" />
+          <div class="flex gap-2">
+            <select v-model="draft.music_track_id" class="input flex-1 min-w-0" aria-label="Pilih backsound">
+              <option :value="null">Tanpa backsound</option>
+              <option v-for="t in music.tracks.value" :key="t.id" :value="t.id">{{ t.name }} · {{ timecode(t.duration_sec * 1000) }}</option>
+            </select>
+            <button class="btn btn-sm shrink-0" :disabled="music.uploading.value" title="Unggah MP3/M4A/WAV/OGG, maks 15 MB" @click="musicInput?.click()">
+              <Upload class="size-4" />{{ music.uploading.value ? 'Mengunggah…' : 'Unggah' }}
+            </button>
+            <input ref="musicInput" type="file" class="hidden" accept=".mp3,.m4a,.aac,.wav,.ogg,audio/*" @change="pickMusicFile">
+          </div>
+          <template v-if="draft.music_track_id">
+            <label class="field"><span class="label flex justify-between">Volume backsound <span class="mono text-muted">{{ draft.music_volume }}%</span></span>
+              <input v-model.number="draft.music_volume" type="range" min="0" max="100" step="5" class="accent-[var(--accent)]"></label>
+            <label class="field"><span class="label flex justify-between">Mulai lagu dari <span class="mono text-muted">{{ timecode(draft.music_offset_ms || 0) }}</span></span>
+              <input v-model.number="draft.music_offset_ms" type="range" min="0" :max="Math.max(0, (track?.duration_sec || 1) * 1000 - 1000)" step="1000" class="accent-[var(--accent)]"></label>
+          </template>
+          <label class="field"><span class="label flex justify-between">Volume suara asli <span class="mono text-muted">{{ draft.source_volume }}%</span></span>
+            <input v-model.number="draft.source_volume" type="range" min="0" max="100" step="5" class="accent-[var(--accent)]"></label>
+          <p class="hint text-xs"><Music class="size-3 inline -mt-0.5" /> Opsional. Pakai musik yang kamu punya hak pakainya (mis. YouTube Audio Library) supaya clip tidak kena klaim hak cipta.</p>
         </div>
 
         <div v-if="clip.source" class="p-4 flex flex-col gap-3 border-b border-line">
