@@ -67,8 +67,11 @@ class VideoController extends Controller
             'caption_template' => ['nullable', 'in:bold_pop,clean,karaoke,highlight,minimal'],
             // talk = obrolan/podcast (pilih per kalimat); sports = pertandingan sepak bola (puncak momen)
             'content_type' => ['nullable', 'in:talk,sports'],
+            // Bahasa ucapan di video; auto = dideteksi Whisper dari 30 detik pertama.
+            'language' => ['nullable', 'in:auto,id,en'],
         ]);
         $data['content_type'] ??= 'talk';
+        $data['language'] ??= 'auto';
         if (! empty($data['prompt']) && ! $ws->plan->feature('prompt_clipping')) {
             abort(403, 'Prompt-based clipping tersedia mulai plan Pro.');
         }
@@ -78,7 +81,7 @@ class VideoController extends Controller
             $job = ProcessingJob::create([
                 'workspace_id' => $ws->id,
                 'source_video_id' => $video->id,
-                'settings' => $data + ['language' => $data['content_type'] === 'sports' ? 'auto' : 'id', 'vocabulary' => $ws->custom_vocabulary, 'free_tier' => $ws->isFree()],
+                'settings' => $data + ['vocabulary' => $ws->custom_vocabulary, 'free_tier' => $ws->isFree()],
                 'credits_reserved' => $cost,
             ]);
             foreach (ProcessingJob::STEPS as $i => $name) {

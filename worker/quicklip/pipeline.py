@@ -77,7 +77,8 @@ def _clip_job(job_id: str, ctx: dict) -> None:
     def _transcribe(rep):
         rep.progress(20)
         t = transcribe(vdir / "audio.wav", duration, seed=video["id"], vocabulary=settings.get("vocabulary"),
-                       language=settings.get("language"), on_progress=lambda p: rep.progress(20 + p * 75))
+                       language=settings.get("language"), title=video.get("title"),
+                       on_progress=lambda p: rep.progress(20 + p * 75))
         if not t["words"] and settings.get("content_type") != "sports":  # laga tanpa komentator tetap bisa dari audio
             raise JobFailed("Tidak ada ucapan yang terdeteksi di video ini.")
         api.job_event(job_id, "transcript", **t)
