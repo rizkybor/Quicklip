@@ -221,6 +221,8 @@ def _render(clip_id: str, quality: str, on_progress=None) -> None:
         music=r.get("music"), music_path=(root / r["music"]["key"]) if r.get("music") else None,
         source_volume=r.get("source_volume", 100), segments=clip.get("segments"),
         dub=r.get("dub"), dub_path=(root / r["dub"]["key"]) if r.get("dub") else None,
+        cover_path=(root / r["cover_intro"]["key"]) if r.get("cover_intro") else None,
+        cover_ms=int((r.get("cover_intro") or {}).get("ms", 0)),
         on_progress=on_progress,
     )
     # bersihkan render lama untuk kualitas yang sama

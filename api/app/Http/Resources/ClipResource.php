@@ -8,6 +8,7 @@ use App\Services\Media;
 use App\Services\SlopGuard;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Str;
 
 /** @mixin Clip */
 class ClipResource extends JsonResource
@@ -15,7 +16,7 @@ class ClipResource extends JsonResource
     public function toArray(Request $request): array
     {
         $guard = app(SlopGuard::class);
-        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store', 'clips.merge', 'clips.dub', 'clips.dub.destroy', 'clips.describe');
+        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store', 'clips.merge', 'clips.dub', 'clips.dub.destroy', 'clips.describe', 'clips.cover');
 
         return [
             'id' => $this->id,
@@ -77,6 +78,16 @@ class ClipResource extends JsonResource
             'final_ready' => $this->final_key && ! $this->final_stale,
             'preview_url' => Media::url($this->preview_key, 60),
             'thumbnail_url' => Media::url($this->thumbnail_key, 60),
+            'cover' => [
+                'status' => $this->cover_status,
+                'error' => $this->cover_error,
+                'settings' => $this->cover_settings,
+                'url' => Media::url($this->cover_key, 60),
+                'download_url' => Media::url($this->cover_key, 60, Str::limit(Str::slug($this->title ?: $this->hook ?: 'clip', '-', 'id'), 60, '').'-thumbnail.jpg'),
+            ],
+            'cover_intro_ms' => (int) $this->cover_intro_ms,
+            'cover_styles' => $this->when($detail, fn () => collect(Clip::COVER_STYLES)->map(fn ($label, $id) => ['id' => $id, 'label' => $label])->values()),
+            'cover_effects' => $this->when($detail, fn () => collect(Clip::COVER_EFFECTS)->map(fn ($label, $id) => ['id' => $id, 'label' => $label])->values()),
             'title_issues' => $this->title ? $guard->checkTitle($this->title) : [],
             'hashtag_issues' => $guard->checkHashtags($this->hashtags ?? []),
             'publications' => $this->whenLoaded('publications', fn () => PublicationResource::collection($this->publications)),

@@ -72,7 +72,38 @@ def fit_box(w: int, h: int, W: int, H: int, cx: float, cy: float, zoom: float) -
     return cw, ch, x, y, fh, top
 
 
+# Filter warna video (crop.filter). Setara efek foto thumbnail (cover.apply_effect).
+COLOR_FILTERS = {
+    "vivid": "eq=saturation=1.35:contrast=1.1,unsharp=5:5:0.6",
+    "cinematic": ("eq=contrast=1.1:saturation=0.9,"
+                  "colorbalance=rs=-0.1:gs=-0.02:bs=0.1:rh=0.1:gh=0.03:bh=-0.08,vignette=PI/5"),
+    "dramatic": "eq=contrast=1.3:saturation=0.8:brightness=-0.04,unsharp=5:5:0.8,vignette=PI/4",
+    "mono": "hue=s=0,eq=contrast=1.2,vignette=PI/6",
+}
+
+
+def color_filter(name: str | None, W: int, H: int) -> str | None:
+    """Rantai filter dari label [v0] ke [v]; None = tanpa filter."""
+    if name in COLOR_FILTERS:
+        return f"[v0]{COLOR_FILTERS[name]}[v]"
+    if name == "glow":
+        # Bloom: versi blur yang sedikit lebih terang digabung "screen" (di RGB supaya warna tidak bergeser).
+        sigma = max(4, round(min(W, H) * 0.02))
+        return (f"[v0]format=gbrp,split[ga][gb];[gb]gblur=sigma={sigma},eq=brightness=0.05[gg];"
+                f"[ga][gg]blend=all_mode=screen:all_opacity=0.45,eq=saturation=1.1,format=yuv420p[v]")
+    return None
+
+
 def video_filter(crop: dict, src_w: int, src_h: int, W: int, H: int) -> str:
+    """Bingkai (_frame_filter) + filter warna opsional crop["filter"], berlabel keluaran [v]."""
+    graph = _frame_filter(crop, src_w, src_h, W, H)
+    color = color_filter(crop.get("filter"), W, H)
+    if not color:
+        return graph
+    return graph[: -len("[v]")] + "[v0];" + color
+
+
+def _frame_filter(crop: dict, src_w: int, src_h: int, W: int, H: int) -> str:
     """Filter ffmpeg untuk mengubah video sumber ke bingkai keluaran W×H, berlabel keluaran [v].
 
     mode "fit": seluruh frame (mis. lapangan sepak bola), latar = versi crop yang di-blur atau hitam.
@@ -222,6 +253,7 @@ def render_clip(src: Path, out: Path, start_ms: int, end_ms: int, words: list[di
                 mark_style: dict | None = None, music: dict | None = None, music_path: Path | None = None,
                 source_volume: int = 100, segments: list[dict] | None = None,
                 dub: dict | None = None, dub_path: Path | None = None,
+                cover_path: Path | None = None, cover_ms: int = 0,
                 on_progress: Optional[Callable[[float], None]] = None) -> dict:
     work = Path(tempfile.mkdtemp(prefix="ql-render-"))
     try:
@@ -248,6 +280,13 @@ def render_clip(src: Path, out: Path, start_ms: int, end_ms: int, words: list[di
                     if use_music else [])
         if use_dub:
             music_in += ["-i", str(dub_path)]
+        if cover_path and cover_path.exists() and cover_ms > 0:
+            # Thumbnail menutupi awal video selama cover_ms (durasi & audio clip tidak berubah).
+            ci = 2 + (1 if use_music else 0) + (1 if use_dub else 0)
+            music_in += ["-loop", "1", "-t", f"{duration:.3f}", "-i", str(cover_path)]
+            vf = vf.replace(",format=yuv420p[o]", "[o0]") + (
+                f";[{ci}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps=30[cv];"
+                f"[o0][cv]overlay=0:0:enable='lt(t,{cover_ms / 1000:.3f})':eof_action=pass,format=yuv420p[o]")
         ffmpeg.run(
             ["-ss", f"{start_ms / 1000:.3f}", "-t", f"{duration:.3f}", "-i", str(src),
              "-f", "concat", "-safe", "0", "-i", str(concat), *music_in,

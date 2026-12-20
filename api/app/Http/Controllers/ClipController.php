@@ -115,6 +115,8 @@ class ClipController extends Controller
             'crop.y' => ['sometimes', 'numeric', 'between:0,1'],
             'crop.zoom' => ['sometimes', 'numeric', 'between:1,3'],
             'crop.bg' => ['sometimes', 'in:blur,black'],
+            // Filter warna video (sama dengan efek foto thumbnail).
+            'crop.filter' => ['sometimes', Rule::in(array_keys(Clip::COVER_EFFECTS))],
             'output' => ['sometimes', 'array'],
             'output.preset' => ['required_with:output', Rule::in([...collect(config('quicklip.output_presets'))->pluck('id'), 'custom'])],
             'output.width' => ['exclude_unless:output.preset,custom', 'required', 'integer', 'between:240,3840', 'multiple_of:2'],
@@ -125,6 +127,8 @@ class ClipController extends Controller
             'hashtags.*' => ['string', 'max:40'],
             'source_credit' => ['sometimes', 'boolean'],
             'channel_watermark' => ['sometimes', 'boolean'],
+            // Thumbnail di awal video: 0 = tidak, 40 = satu frame.
+            'cover_intro_ms' => ['sometimes', 'integer', Rule::in(Clip::COVER_INTRO_OPTIONS)],
             // Backsound opsional: null = tanpa musik.
             'music_track_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('music_tracks', 'id')->where('workspace_id', $clip->workspace_id)],
             'music_volume' => ['sometimes', 'integer', 'between:0,100'],
@@ -140,6 +144,8 @@ class ClipController extends Controller
             abort_if($data['output']['preset'] === 'custom' && max($data['output']['width'], $data['output']['height']) / min($data['output']['width'], $data['output']['height']) > 3,
                 422, 'Rasio custom maksimal 3:1.');
         }
+        abort_if(($data['cover_intro_ms'] ?? 0) > 0 && ! $clip->hasClipShapedCover(), 422,
+            'Buat thumbnail dengan ukuran "Sesuai clip" dulu sebelum memasangnya di awal video.');
         if (array_key_exists('description', $data)) {
             $data['description'] = $clip->video->withCredit($data['description']);
             // Kreator mengubah deskripsi sendiri: hasil otomatis yang masih diproses tidak lagi menimpanya.
@@ -182,7 +188,7 @@ class ClipController extends Controller
             $data['caption_language'] = 'source'; // dubbing dimatikan → caption kembali ke ucapan asli
         }
 
-        $visual = array_intersect_key($data, array_flip(['dub_enabled', 'dub_offset_ms', 'dub_source_volume', 'start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'output']));
+        $visual = array_intersect_key($data, array_flip(['dub_enabled', 'dub_offset_ms', 'dub_source_volume', 'start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'output', 'cover_intro_ms']));
         if (($data['caption_language'] ?? null) === 'id' && empty($clip->translated_words)) {
             abort(409, 'Terjemahan belum ada. Klik "Terjemahkan" dulu.');
         }
@@ -258,6 +264,33 @@ class ClipController extends Controller
 
         $clip->update(['translation_status' => 'pending', 'translation_error' => null]);
         $pipeline->dispatchTranslate($clip);
+
+        return new ClipResource($clip->load(['video.transcript', 'publications.channel']));
+    }
+
+    /**
+     * Buat thumbnail: frame clip pada at_ms (waktu di clip) + teks judul dengan salah satu gaya.
+     * Ukuran mengikuti saran YouTube: "clip" = rasio keluaran clip (Shorts 2160×3840),
+     * "landscape" = 3840×2160 untuk video biasa, "square" = 2160×2160 untuk playlist podcast.
+     */
+    public function cover(Request $request, Clip $clip, Pipeline $pipeline)
+    {
+        $this->ensureOwned($clip);
+        $data = $request->validate([
+            'at_ms' => ['required', 'integer', 'min:0'],
+            'text' => ['nullable', 'string', 'max:80'],
+            'style' => ['required', Rule::in(array_keys(Clip::COVER_STYLES))],
+            'effect' => ['nullable', Rule::in(array_keys(Clip::COVER_EFFECTS))],
+            'position' => ['required', 'in:top,middle,bottom'],
+            'format' => ['required', 'in:clip,landscape,square'],
+        ]);
+        abort_if($clip->cover_status === 'processing', 409, 'Thumbnail sedang dibuat.');
+
+        $data['at_ms'] = min($data['at_ms'], max(0, $clip->durationMs() - 40));
+        $data['text'] = trim((string) preg_replace('/\s+/u', ' ', $data['text'] ?? ''));
+        $data['effect'] ??= 'normal';
+        $clip->update(['cover_settings' => $data, 'cover_status' => 'processing', 'cover_error' => null]);
+        $pipeline->dispatchCover($clip);
 
         return new ClipResource($clip->load(['video.transcript', 'publications.channel']));
     }

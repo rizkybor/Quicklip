@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Scissors, Captions, Mic, MonitorSmartphone, FileText, Send, ShieldCheck, Trash2, Cpu, BadgeCheck } from 'lucide-vue-next'
+import { ArrowRight, Scissors, Captions, Mic, MonitorSmartphone, FileText, Send, ShieldCheck, Trash2, Cpu, BadgeCheck, ImagePlus } from 'lucide-vue-next'
 useHead({
   title: 'Tentang Quicklip',
   meta: [{ name: 'description', content: 'Quicklip membantu kreator mengubah video panjang menjadi clip pendek siap publish untuk YouTube Shorts, Instagram, dan Facebook.' }],
@@ -10,7 +10,8 @@ const features = [
   { icon: Scissors, title: 'Pilih momen', body: 'Tiga mode: otomatis dengan AI, otomatis tanpa AI (analisis lokal), atau kamu tentukan sendiri titik mulai dan akhirnya. Clip bisa digabung, maksimal 3 menit.' },
   { icon: Captions, title: 'Caption & terjemahan', body: 'Transkripsi lokal dengan Whisper, caption per kata dengan lima gaya, dan terjemahan ke Bahasa Indonesia.' },
   { icon: Mic, title: 'Dubbing', body: 'Unggah rekaman suaramu sendiri. Rekaman ditranskripsi jadi caption dan diterjemahkan otomatis bila berbahasa lain.' },
-  { icon: MonitorSmartphone, title: 'Format multi-platform', body: 'YouTube Shorts, Instagram Reels/Story/Feed, Facebook, atau resolusi custom. Atur zoom dan posisi bingkai langsung di preview.' },
+  { icon: MonitorSmartphone, title: 'Format multi-platform', body: 'YouTube Shorts, Instagram Reels/Story/Feed, Facebook, atau resolusi custom. Atur zoom, posisi bingkai, dan filter warna langsung di preview, lalu cek tampilannya di bingkai desktop, tablet, atau ponsel.' },
+  { icon: ImagePlus, title: 'Thumbnail', body: 'Dari frame clip mana pun, dengan 5 gaya teks dan 6 efek foto. JPG 4K sesuai saran YouTube: 2160×3840 untuk Shorts, 3840×2160 untuk video, 1:1 untuk podcast.' },
   { icon: FileText, title: 'Judul & deskripsi', body: 'Referensi judul sesuai niche video, template deskripsi, dan deskripsi otomatis yang ditulis AI bila tersambung.' },
   { icon: Send, title: 'Publish', body: 'Download MP4 atau publish ke YouTube dengan jadwal dan batas harian per channel.' },
 ]

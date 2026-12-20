@@ -73,6 +73,7 @@ Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->
     Route::delete('/clips/{clip}/dub', [ClipController::class, 'dubDestroy'])->name('clips.dub.destroy');
     Route::post('/clips/{clip}/describe', [ClipController::class, 'describe'])->name('clips.describe')->middleware('throttle:30,60');
     Route::post('/clips/{clip}/translate', [ClipController::class, 'translate'])->name('clips.translate')->middleware('throttle:30,60');
+    Route::post('/clips/{clip}/cover', [ClipController::class, 'cover'])->name('clips.cover')->middleware('throttle:60,10');
     Route::get('/clips/{clip}/download', [ClipController::class, 'download']);
     Route::get('/clips/{clip}/srt', [ClipController::class, 'srt']);
     Route::post('/clips/{clip}/publications', [PublicationController::class, 'store']);

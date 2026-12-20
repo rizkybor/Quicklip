@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight, Plus, Pencil } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight, Plus, Pencil, ImagePlus, Monitor, Tablet, Smartphone } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -30,7 +30,7 @@ let raf = 0
 useHead(() => ({ title: `${clip.value?.title || 'Editor clip'} · Quicklip` }))
 
 // ───────── data ─────────
-const EDITABLE = ['start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags', 'output'] as const
+const EDITABLE = ['start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags', 'output', 'cover_intro_ms'] as const
 
 function resetDraft(c: any) {
   for (const k of EDITABLE) draft[k] = JSON.parse(JSON.stringify(c[k] ?? (k === 'caption_overrides' ? {} : null)))
@@ -137,6 +137,7 @@ const srcAspect = ref(16 / 9)
 const screenH = computed(() => (draft.output?.height || 1920) / (draft.output?.width || 1080))
 const view = computed(() => ({
   x: draft.crop?.x ?? 0.5, y: draft.crop?.y ?? 0.5, zoom: draft.crop?.zoom ?? 1, bg: draft.crop?.bg ?? 'blur',
+  filter: draft.crop?.filter ?? 'normal',
 }))
 const box = computed(() => {
   const a = srcAspect.value, z = view.value.zoom
@@ -148,6 +149,7 @@ const videoStyle = computed(() => {
   return {
     width: `${ew * 100}%`, height: `${(eh / screenH.value) * 100}%`,
     left: `${view.value.x * (1 - ew) * 100}%`, top: `${(view.value.y * (screenH.value - eh) / screenH.value) * 100}%`,
+    filter: colorFilterCss(view.value.filter) || undefined,
   }
 })
 const fitBand = computed(() => fitMode.value && box.value.eh < screenH.value - 0.001) // ada ruang latar
@@ -165,6 +167,7 @@ const frameSummary = computed(() => {
   const parts = [fitMode.value ? 'Seluruh frame' : FRAME_MODES.value[1]!.l]
   if (view.value.zoom > 1.001) parts.push(`zoom ${Math.round(view.value.zoom * 100)}%`)
   if (fitMode.value && fitBand.value) parts.push(view.value.bg === 'black' ? 'latar hitam' : 'latar blur')
+  if (view.value.filter !== 'normal') parts.push(`filter ${(clip.value?.cover_effects || []).find((e: any) => e.id === view.value.filter)?.label ?? view.value.filter}`)
   return parts.join(' · ')
 })
 
@@ -216,6 +219,7 @@ const dirty = computed(() => {
     || !!draft.channel_watermark !== !!clip.value.channel_watermark
     || !!draft.dub_enabled !== !!clip.value.dub?.enabled || draft.dub_offset_ms !== clip.value.dub?.offset_ms
     || draft.dub_source_volume !== clip.value.dub?.source_volume
+    || (draft.cover_intro_ms ?? 0) !== (clip.value.cover_intro_ms ?? 0)
     || Object.keys(draft.caption_overrides).length > 0
     || (draft.title ?? '') !== (clip.value.title ?? '') || (draft.description ?? '') !== (clip.value.description ?? '')
     || JSON.stringify(tags) !== JSON.stringify(clip.value.hashtags)
@@ -240,6 +244,7 @@ async function save(silent = false) {
       output: draft.output?.preset === 'custom' ? { preset: 'custom', width: draft.output.width, height: draft.output.height } : { preset: draft.output?.preset ?? 'youtube_shorts' },
     }
     if (Object.keys(draft.caption_overrides).length) body.caption_overrides = draft.caption_overrides
+    if ((draft.cover_intro_ms ?? 0) !== (clip.value.cover_intro_ms ?? 0)) body.cover_intro_ms = draft.cover_intro_ms ?? 0
     if (merged.value) { body.segments = draft.segments; delete body.start_ms; delete body.end_ms }
     if (clip.value.dub?.status === 'done') Object.assign(body, { dub_enabled: !!draft.dub_enabled, dub_offset_ms: draft.dub_offset_ms, dub_source_volume: draft.dub_source_volume })
     clip.value = (await api<any>(`/clips/${clip.value.id}`, { method: 'PATCH', body })).data
@@ -483,6 +488,29 @@ const outputSummary = computed(() => {
   const o = draft.output
   return o ? `${o.platform === 'Custom' ? 'Custom' : `${o.platform} ${o.name}`} · ${o.width}×${o.height} (${ratioLabel(o.width, o.height)})` : ''
 })
+// Ukuran tampilan pratinjau: Desktop (monitor 16:10), Tablet (layar 3:4), Mobile (layar 9:19,5). Diingat di browser.
+const DEVICES = [
+  { k: 'desktop', l: 'Desktop', icon: Monitor, hint: 'Seperti di layar monitor (16:10)' },
+  { k: 'tablet', l: 'Tablet', icon: Tablet, hint: 'Seperti di layar tablet (3:4)' },
+  { k: 'mobile', l: 'Mobile', icon: Smartphone, hint: 'Seperti di layar ponsel (9:19,5)' },
+] as const
+type Device = typeof DEVICES[number]['k']
+const device = ref<Device>('mobile') // default: paling mirip tampilan Shorts
+/** Ilustrasi UI pemutar Shorts di sekitar clip (bisa dimatikan). */
+const platformUi = ref(true)
+function setPlatformUi(on: boolean) {
+  platformUi.value = on
+  try { localStorage.setItem('ql-editor-platform-ui', on ? '1' : '0') } catch { /* storage nonaktif */ }
+}
+function setDevice(d: Device) {
+  device.value = d
+  try { localStorage.setItem('ql-editor-device', d) } catch { /* storage nonaktif */ }
+}
+onMounted(() => {
+  const d = localStorage.getItem('ql-editor-device')
+  if (DEVICES.some(x => x.k === d)) device.value = d as Device
+  platformUi.value = localStorage.getItem('ql-editor-platform-ui') !== '0'
+})
 const stageStyle = computed(() => {
   const w = draft.output?.width || 1080, h = draft.output?.height || 1920
   return { aspectRatio: `${w} / ${h}`, width: `min(100%, calc(var(--stage-max-h) * ${(w / h).toFixed(4)}))`, '--stage-w': '100cqmin' }
@@ -548,6 +576,12 @@ const dubSummary = computed(() => {
   return draft.dub_enabled ? `Aktif · ${langName(d.language)}${d.translated ? ' → Indonesia' : ''}` : 'Ada rekaman · tidak dipakai'
 })
 const audioSummary = computed(() => `${track.value ? track.value.name : 'Tanpa backsound'} · suara asli ${draft.source_volume ?? 100}%`)
+const coverSummary = computed(() => {
+  const c = clip.value?.cover
+  if (c?.status === 'processing') return 'Sedang dibuat…'
+  if (c?.url) return `${(clip.value.cover_styles || []).find((s: any) => s.id === c.settings?.style)?.label ?? 'Siap'} · ${draft.cover_intro_ms > 0 ? 'di awal video' : 'siap diunduh'}`
+  return 'Buat dari frame clip'
+})
 const markSummary = computed(() => [clip.value?.source ? `Sumber ${draft.source_credit ? 'tampil' : 'tersembunyi'}` : null,
   `Channel ${draft.channel_watermark ? 'tampil' : 'mati'}`].filter(Boolean).join(' · '))
 
@@ -659,13 +693,26 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       </section>
 
       <!-- preview -->
-      <section class="order-1 lg:order-none bg-canvas flex flex-col min-h-0 items-center justify-center gap-4 p-4 lg:p-6">
-        <div ref="stage" class="relative rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:size] [--stage-max-h:min(58dvh,560px)] lg:[--stage-max-h:min(640px,calc(100dvh-260px))]"
-          :style="stageStyle">
+      <section class="order-1 lg:order-none bg-canvas flex flex-col min-h-0 items-center justify-center-safe gap-4 p-4 lg:p-6 lg:overflow-y-auto">
+        <div class="flex items-center gap-1 rounded-md border border-line p-0.5 bg-surface" role="radiogroup" aria-label="Ukuran tampilan pratinjau">
+          <button v-for="d in DEVICES" :key="d.k" type="button" role="radio" :aria-checked="device === d.k" :title="d.hint"
+            class="h-7 px-2.5 rounded-[5px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            :class="device === d.k ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg'" @click="setDevice(d.k)">
+            <component :is="d.icon" class="size-3.5" />{{ d.l }}</button>
+          <span class="w-px h-5 bg-line mx-0.5" aria-hidden="true" />
+          <button type="button" role="switch" :aria-checked="platformUi" title="Tampilkan tombol & teks platform di sekitar clip (ilustrasi)"
+            class="h-7 px-2.5 rounded-[5px] text-xs font-semibold transition-colors" :class="platformUi ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'"
+            @click="setPlatformUi(!platformUi)">UI Shorts</button>
+        </div>
+        <!-- bingkai perangkat: pratinjau clip seperti tampil di layar tablet / ponsel -->
+        <DeviceFrame :device="device" :chrome="platformUi" :ratio="(draft.output?.width || 1080) / (draft.output?.height || 1920)"
+          :title="draft.title || clip.hook" :channel="workspace?.watermark_text" class="shrink-0 [--dev-h:min(52dvh,480px)] lg:[--dev-h:min(560px,calc(100dvh-320px))]">
+        <div ref="stage" class="relative rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:size] [--stage-max-h:min(58dvh,560px)] lg:[--stage-max-h:min(640px,calc(100dvh-300px))]"
+          :style="[stageStyle, { '--stage-max-h': '100cqh' }]">
           <!-- mode "fit": seluruh frame di tengah, latar blur (perkiraan; hasil render memakai video asli yang di-blur) -->
           <div v-if="fitBand && view.bg === 'black'" class="absolute inset-0 bg-black" />
           <img v-else-if="fitBand && clip.thumbnail_url" :src="clip.thumbnail_url" alt="" aria-hidden="true"
-            class="absolute inset-0 size-full object-cover scale-110 blur-xl brightness-75">
+            class="absolute inset-0 size-full object-cover scale-110" :style="{ filter: `blur(24px) brightness(.75) ${colorFilterCss(view.filter)}` }">
           <video v-if="clip.video?.proxy_url" ref="video" :src="clip.video.proxy_url"
             class="absolute max-w-none object-fill touch-none select-none"
             :class="canPanX || canPanY ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'"
@@ -681,7 +728,11 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           <ChannelMark v-if="draft.channel_watermark && workspace?.watermark_text" :text="workspace.watermark_text"
             :style-opts="workspace.watermark_style" :quicklip-mark="!!workspace?.plan.features.watermark" :credit="!!(clip.source && draft.source_credit)" />
           <span v-if="workspace?.plan.features.watermark" class="absolute top-[8%] right-[6%] text-[length:calc(var(--stage-w)*.04)] font-extrabold text-white/70">Quicklip</span>
+          <!-- thumbnail di awal video (pratinjau) -->
+          <img v-if="draft.cover_intro_ms > 0 && clip.cover?.url && clipNow < Math.max(draft.cover_intro_ms, 120)" :src="clip.cover.url" alt=""
+            aria-hidden="true" class="absolute inset-0 size-full object-cover pointer-events-none">
         </div>
+        </DeviceFrame>
 
         <div class="w-full max-w-[560px] flex flex-col gap-3">
           <div class="flex items-center gap-3">
@@ -933,6 +984,18 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
                 @click="setView({ bg: b.k })">{{ b.l }}</button>
             </div>
           </div>
+          <div class="field">
+            <span class="label">Filter warna</span>
+            <div class="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Filter warna video">
+              <button v-for="ef in clip.cover_effects" :key="ef.id" type="button" role="radio" :aria-checked="view.filter === ef.id"
+                class="rounded-md border p-1 flex items-center gap-1.5 text-[11px] font-semibold"
+                :class="view.filter === ef.id ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'" @click="setView({ filter: ef.id })">
+                <span class="size-7 shrink-0 rounded-[4px] overflow-hidden bg-ink-800" aria-hidden="true">
+                  <img v-if="clip.thumbnail_url" :src="clip.thumbnail_url" alt="" class="size-full object-cover" :style="{ filter: colorFilterCss(ef.id) || undefined }">
+                </span>{{ ef.label }}
+              </button>
+            </div>
+          </div>
           <div class="flex items-center justify-between gap-2">
             <span class="hint text-xs">Seret video di preview untuk menggeser · Ctrl + scroll untuk zoom</span>
             <button class="btn btn-ghost btn-sm shrink-0" @click="resetView"><Undo2 class="size-4" />Reset</button>
@@ -984,6 +1047,11 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           </p>
         </EditorSection>
 
+        <EditorSection id="thumbnail" title="Thumbnail" :icon="ImagePlus" :summary="coverSummary" :badge="clip.cover?.status === 'processing' ? 'proses' : undefined">
+          <ThumbnailPanel v-model:intro="draft.cover_intro_ms" :clip="clip" :now-ms="clipNow" :title="draft.title" :before-generate="() => save(true)"
+            @seek="seekClip" @update="c => clip.cover = c" @synced="ms => { if ((draft.cover_intro_ms ?? 0) === (clip.cover_intro_ms ?? 0)) draft.cover_intro_ms = ms; clip.cover_intro_ms = ms }" />
+        </EditorSection>
+
         <EditorSection id="meta" title="Metadata YouTube" :icon="Youtube" :summary="draft.title || 'Judul belum diisi'">
           <label class="field"><span class="label">Judul</span>
             <input v-model="draft.title" class="input" maxlength="100">
@@ -1029,3 +1097,4 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
       @picked="updateSeg" @close="editingSeg = null" />
   </div>
 </template>
+

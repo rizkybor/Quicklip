@@ -63,6 +63,7 @@ class Clip extends Model
             'standalone_context' => 'boolean',
             'edited' => 'boolean',
             'final_stale' => 'boolean',
+            'cover_settings' => 'array',
         ];
     }
 
@@ -94,6 +95,53 @@ class Clip extends Model
     public function segmentList(): array
     {
         return $this->segments ?: [['start_ms' => $this->start_ms, 'end_ms' => $this->end_ms]];
+    }
+
+    /** Gaya thumbnail yang bisa dipilih (id => label). Rendernya di worker/quicklip/cover.py. */
+    public const COVER_STYLES = [
+        'volt' => 'Sorot',
+        'impact' => 'Impact',
+        'news' => 'Editorial',
+        'duo' => 'Duo',
+        'minimal' => 'Elegan',
+    ];
+
+    /** Efek/filter warna (id => label): untuk frame thumbnail dan untuk video (crop.filter). */
+    public const COVER_EFFECTS = [
+        'normal' => 'Normal',
+        'vivid' => 'Vivid',
+        'cinematic' => 'Sinematik',
+        'dramatic' => 'Dramatis',
+        'mono' => 'Mono',
+        'glow' => 'Glow',
+    ];
+
+    /** Pilihan lama thumbnail di awal video (ms). 0 = tidak dipasang, 40 = satu frame (30 fps). */
+    public const COVER_INTRO_OPTIONS = [0, 40, 500, 1000, 2000];
+
+    /** Thumbnail sudah ada dan rasionya mengikuti clip, jadi bisa dipasang di awal video. */
+    public function hasClipShapedCover(): bool
+    {
+        return $this->cover_key !== null && ($this->cover_settings['format'] ?? 'clip') === 'clip';
+    }
+
+    /**
+     * Waktu di video sumber untuk posisi $ms di clip (clip gabungan: potongan disambung berurutan).
+     */
+    public function sourceTimeAt(int $ms): int
+    {
+        $ms = max(0, $ms);
+        $segments = $this->segmentList();
+        foreach ($segments as $seg) {
+            $len = $seg['end_ms'] - $seg['start_ms'];
+            if ($ms < $len) {
+                return $seg['start_ms'] + $ms;
+            }
+            $ms -= $len;
+        }
+        $last = end($segments);
+
+        return max($last['start_ms'], $last['end_ms'] - 40);
     }
 
     public function isMerged(): bool
