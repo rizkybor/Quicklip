@@ -7,11 +7,14 @@ const dragging = ref(false)
 const progress = ref<{ name: string; sent: number; total: number } | null>(null)
 const input = ref<HTMLInputElement>()
 const ACCEPT = ['mp4', 'mov', 'mkv', 'webm']
+const { workspace } = useSession()
+const maxBytes = computed(() => workspace.value?.max_video_bytes || 8 * 1024 ** 3)
+const maxGb = computed(() => Math.round(maxBytes.value / 1024 ** 3))
 
 async function upload(file: File) {
   const ext = file.name.split('.').pop()?.toLowerCase() || ''
   if (!ACCEPT.includes(ext)) return toast.error('Format belum didukung', 'Pakai MP4, MOV, MKV, atau WebM.')
-  if (file.size > 2 * 1024 ** 3) return toast.error('File terlalu besar', 'Ukuran maksimal 2 GB per video.')
+  if (file.size > maxBytes.value) return toast.error('File terlalu besar', `Ukuran maksimal ${maxGb.value} GB per video.`)
 
   progress.value = { name: file.name, sent: 0, total: file.size }
   try {
@@ -80,7 +83,7 @@ function onDrop(e: DragEvent) {
     <span class="size-12 rounded-lg bg-soft grid place-items-center shrink-0"><Upload class="size-5" /></span>
     <div v-if="!progress" class="flex-1">
       <p class="font-semibold">Seret video panjang ke sini</p>
-      <p class="hint">MP4, MOV, MKV, WebM · maks 2 GB · durasi mengikuti plan kamu</p>
+      <p class="hint">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · durasi mengikuti plan kamu</p>
     </div>
     <div v-else class="flex-1 min-w-0">
       <div class="flex justify-between text-[13px] gap-3">

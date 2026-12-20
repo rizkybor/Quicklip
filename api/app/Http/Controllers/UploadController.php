@@ -22,7 +22,7 @@ class UploadController extends Controller
             'filename' => ['required', 'string', 'max:255'],
             'size' => ['required', 'integer', 'min:1', 'max:'.$cfg['max_bytes']],
             'title' => ['nullable', 'string', 'max:200'],
-        ], ['size.max' => 'Ukuran file maksimal 2 GB.']);
+        ], ['size.max' => 'Ukuran file maksimal '.round($cfg['max_bytes'] / 1024 ** 3).' GB.']);
 
         $ext = Str::lower(pathinfo($data['filename'], PATHINFO_EXTENSION));
         abort_unless(in_array($ext, $cfg['extensions'], true), 422, 'Format didukung: MP4, MOV, MKV, WebM.');

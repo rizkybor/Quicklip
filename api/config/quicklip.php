@@ -9,7 +9,8 @@ return [
     'ffprobe' => env('FFPROBE_BIN', 'ffprobe'),
 
     'upload' => [
-        'max_bytes' => 2 * 1024 ** 3,      // FR-INGEST-01: maks 2 GB
+        // FR-INGEST-01: ukuran maks per video (upload & import YouTube), dalam GB.
+        'max_bytes' => (int) (env('QUICKLIP_MAX_VIDEO_GB', 8) * 1024 ** 3),
         'max_duration_sec' => 3 * 3600,    // maks 3 jam
         'chunk_bytes' => 4 * 1024 ** 2,    // di bawah post_max_size default PHP (8M)
         'mimes' => ['video/mp4', 'video/quicktime', 'video/x-matroska', 'video/webm'],
