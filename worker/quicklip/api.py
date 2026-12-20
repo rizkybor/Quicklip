@@ -3,7 +3,7 @@ import time
 
 import requests
 
-from . import config
+from . import config, llm
 
 _session = requests.Session()
 _session.headers.update({"X-Worker-Secret": config.WORKER_SECRET, "Accept": "application/json"})
@@ -28,7 +28,9 @@ def _req(method: str, path: str, **kw):
 
 
 def job_context(job_id: str) -> dict:
-    return _req("GET", f"/jobs/{job_id}")
+    data = _req("GET", f"/jobs/{job_id}")
+    llm.set_ai(data.get("ai"))  # pengaturan AI workspace untuk job ini
+    return data
 
 
 def job_event(job_id: str, type_: str, **data) -> dict:
@@ -36,7 +38,9 @@ def job_event(job_id: str, type_: str, **data) -> dict:
 
 
 def clip_context(clip_id: str) -> dict:
-    return _req("GET", f"/clips/{clip_id}")
+    data = _req("GET", f"/clips/{clip_id}")
+    llm.set_ai(data.get("ai"))  # pengaturan AI workspace untuk job ini
+    return data
 
 
 def clip_event(clip_id: str, type_: str, **data) -> dict:
@@ -52,7 +56,9 @@ def import_event(video_id: str, type_: str, **data) -> dict:
 
 
 def niche_context(video_id: str) -> dict:
-    return _req("GET", f"/videos/{video_id}/niche")
+    data = _req("GET", f"/videos/{video_id}/niche")
+    llm.set_ai(data.get("ai"))  # pengaturan AI workspace untuk job ini
+    return data
 
 
 def niche_event(video_id: str, type_: str, **data) -> dict:

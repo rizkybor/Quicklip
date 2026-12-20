@@ -14,7 +14,7 @@ async function submit() {
   <AuthCard title="Masuk ke Quicklip" subtitle="Lanjutkan memotong video jadi Shorts.">
     <form class="flex flex-col gap-4" @submit.prevent="submit">
       <label class="field"><span class="label">Email</span><input v-model="email" class="input" type="email" autocomplete="email" required></label>
-      <label class="field"><span class="label">Password</span><input v-model="password" class="input" type="password" autocomplete="current-password" required></label>
+      <label class="field"><span class="label">Password</span><PasswordInput v-model="password" autocomplete="current-password" required /></label>
       <p v-if="error" class="hint hint-error" role="alert">{{ error }}</p>
       <button class="btn btn-primary btn-lg" :disabled="busy">{{ busy ? 'Memeriksa…' : 'Masuk' }}</button>
       <p class="hint text-center">Belum punya akun? <NuxtLink to="/register" class="text-accent-text font-semibold">Daftar gratis</NuxtLink></p>

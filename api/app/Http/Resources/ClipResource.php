@@ -15,7 +15,7 @@ class ClipResource extends JsonResource
     public function toArray(Request $request): array
     {
         $guard = app(SlopGuard::class);
-        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store', 'clips.merge', 'clips.dub', 'clips.dub.destroy');
+        $detail = $request->routeIs('clips.show', 'clips.update', 'clips.translate', 'clips.store', 'clips.merge', 'clips.dub', 'clips.dub.destroy', 'clips.describe');
 
         return [
             'id' => $this->id,
@@ -36,6 +36,11 @@ class ClipResource extends JsonResource
             'title' => $this->title,
             'description' => $this->description,
             'summary' => $this->summary,
+            'description_auto' => [
+                'status' => $this->description_status,
+                'source' => $this->description_source,
+                'error' => $this->description_error,
+            ],
             'hashtags' => $this->hashtags,
             'title_options' => $this->title_options,
             'caption_template' => $this->caption_template,
@@ -56,11 +61,12 @@ class ClipResource extends JsonResource
                 'source_volume' => $this->dub_source_volume,
                 'language' => $this->dub_language,
                 'translated' => ! empty($this->dub_translated_words),
-                'url' => Media::url($this->dub_key, 120),
+                'url' => Media::url($this->dub_key, 60),
             ],
             'translation_status' => $this->translation_status,
             'translation_error' => $this->translation_error,
             'crop' => (object) $this->crop,
+            'output' => $this->outputFormat(),
             'source_credit' => (bool) $this->source_credit,
             'channel_watermark' => (bool) $this->channel_watermark,
             'source' => $this->video?->sourceCredit(),
@@ -89,6 +95,7 @@ class ClipResource extends JsonResource
             ] : null),
             'niche_status' => $this->when($detail, fn () => $this->video->niche_status),
             'title_references' => $this->when($detail, fn () => $this->video->niche['clip_titles'][$this->id] ?? []),
+            'output_presets' => $this->when($detail, fn () => config('quicklip.output_presets')),
             'template_vars' => $this->when($detail, fn () => app(DescriptionTemplates::class)->variablesFor($this->resource)),
             'video' => $this->when($detail, fn () => [
                 'id' => $this->video->id,
@@ -96,7 +103,7 @@ class ClipResource extends JsonResource
                 'duration_sec' => $this->video->duration_sec,
                 'width' => $this->video->width,
                 'height' => $this->video->height,
-                'proxy_url' => Media::url($this->video->proxy_key, 120),
+                'proxy_url' => Media::url($this->video->proxy_key, 60),
             ]),
             'updated_at' => $this->updated_at,
         ];

@@ -58,6 +58,19 @@ class Pipeline
     }
 
     /** Analisis niche video + referensi judul per clip. $mode: ai | local. */
+    /**
+     * Deskripsi otomatis: worker meminta Claude menulisnya mengikuti gaya template. Bila Claude
+     * tidak tersambung, deskripsi dari template (sudah diisi server) tetap dipakai.
+     */
+    public function dispatchDescribe(Clip $clip, string $template): void
+    {
+        $this->publish([
+            'type' => 'describe_clip',
+            'clip_id' => $clip->id,
+            'template' => $template,
+        ]);
+    }
+
     public function dispatchNiche(SourceVideo $video, string $mode): void
     {
         $this->publish([

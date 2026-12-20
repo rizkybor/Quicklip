@@ -29,7 +29,7 @@ def _mean_db(path, ss=0.0, t=None):
 
 def _render(d, src, name, **kw):
     out = d / f"{name}.mp4"
-    render_clip(src, out, 1000, 7000, [], height=640, template="clean", style={}, crop={"mode": "fit"},
+    render_clip(src, out, 1000, 7000, [], size=(360, 640), template="clean", style={}, crop={"mode": "fit"},
                 watermark=False, brand=None, preview=True, **kw)
     assert abs(ffmpeg.probe(out)["duration"] - 6.0) < 0.15
     return out

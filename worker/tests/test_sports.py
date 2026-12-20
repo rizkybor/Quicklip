@@ -85,8 +85,21 @@ def test_quiet_match_without_peaks_yields_nothing(tmp_path):
 
 def test_fit_mode_keeps_full_frame_over_blurred_background():
     vf = video_filter({"mode": "fit"}, 1920, 1080, 1080, 1920)
-    assert "gblur" in vf and "overlay=0:(main_h-overlay_h)/2" in vf and vf.endswith("[v]")
+    # 16:9 selebar layar → tinggi 606 px, di tengah vertikal (1920 − 606) / 2 ≈ 656
+    assert "gblur" in vf and "scale=1080:606" in vf and "overlay=0:656" in vf and vf.endswith("[v]")
     assert "gblur" not in video_filter({"mode": "center", "x": 0.5}, 1920, 1080, 1080, 1920)
+
+
+def test_fit_mode_can_zoom_move_and_use_black_background():
+    from quicklip.render import fit_box
+    # zoom 2×: separuh lebar sumber terlihat, tinggi di layar 2× (1214 px)
+    cw, ch, x, y, fh, top = fit_box(1920, 1080, 1080, 1920, 0.0, 0.0, 2)
+    assert (cw, x, fh, top) == (960, 0, 1214, 0)  # geser ke kiri-atas
+    assert fit_box(1920, 1080, 1080, 1920, 1.0, 1.0, 2)[2] == 960 and fit_box(1920, 1080, 1080, 1920, 1.0, 1.0, 2)[5] == 706
+    # zoom besar sampai memenuhi tinggi layar → tanpa latar sama sekali
+    assert "overlay" not in video_filter({"mode": "fit", "zoom": 3}, 1440, 1080, 1080, 1920)  # sumber 4:3
+    vf = video_filter({"mode": "fit", "bg": "black"}, 1920, 1080, 1080, 1920)
+    assert "gblur" not in vf and "pad=1080:1920:0:656:black" in vf
 
 
 def test_source_credit_is_drawn_top_left(tmp_path):

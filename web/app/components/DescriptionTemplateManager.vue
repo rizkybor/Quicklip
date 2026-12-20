@@ -44,10 +44,10 @@ async function remove(t: any) {
 </script>
 
 <template>
-  <section id="templates" class="flex flex-col gap-3 max-w-[760px]">
+  <section id="templates" class="flex flex-col gap-3 scroll-mt-[calc(112px+env(safe-area-inset-top))] lg:scroll-mt-16">
     <div class="flex items-end gap-3">
       <div class="flex-1">
-        <h2 class="text-[17px] lg:text-xl font-semibold">Template deskripsi</h2>
+        <h2 class="settings-title">Template deskripsi</h2>
         <p class="hint">Dipakai di editor clip dan saat publish. Kredit video asli selalu ditambahkan otomatis.</p>
       </div>
       <button v-if="!editing" class="btn btn-sm shrink-0" :disabled="custom.length >= 10" @click="startNew()"><Plus />Template baru</button>
@@ -71,7 +71,7 @@ async function remove(t: any) {
       </div>
     </form>
 
-    <ul v-if="custom.length" class="card divide-y divide-[var(--border)]">
+    <ul v-if="custom.length" class="rounded-md border border-line divide-y divide-line max-h-[360px] overflow-y-auto overscroll-contain">
       <li v-for="t in custom" :key="t.id" class="p-3 flex items-start gap-3">
         <div class="flex-1 min-w-0">
           <p class="font-semibold text-sm">{{ t.name }}</p>
@@ -82,7 +82,7 @@ async function remove(t: any) {
       </li>
     </ul>
 
-    <details class="card p-3">
+    <details class="rounded-md border border-line p-3">
       <summary class="text-sm font-semibold cursor-pointer select-none">Template bawaan ({{ builtin.length }})</summary>
       <ul class="mt-2 flex flex-col gap-2">
         <li v-for="t in builtin" :key="t.id" class="rounded-md bg-surface-muted p-3 flex items-start gap-3">

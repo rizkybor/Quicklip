@@ -26,6 +26,9 @@ class UploadController extends Controller
 
         $ext = Str::lower(pathinfo($data['filename'], PATHINFO_EXTENSION));
         abort_unless(in_array($ext, $cfg['extensions'], true), 422, 'Format didukung: MP4, MOV, MKV, WebM.');
+        // Batasi upload paralel per workspace supaya disk tidak bisa dipenuhi upload yang ditinggalkan.
+        abort_if($this->workspace()->videos()->where('status', 'uploading')->count() >= $cfg['max_parallel'], 429,
+            'Masih ada '.$cfg['max_parallel'].' upload yang belum selesai. Selesaikan atau hapus dulu.');
 
         $video = SourceVideo::create([
             'workspace_id' => $this->workspace()->id,
@@ -49,7 +52,7 @@ class UploadController extends Controller
         $this->ensureOwned($video);
         abort_unless($video->status === 'uploading', 409, 'Upload sudah selesai.');
 
-        $index = (int) $request->query('index', 0);
+        $index = (int) $request->validate(['index' => ['required', 'integer', 'min:0']], [], ['index' => 'potongan'])['index'];
         $chunkBytes = config('quicklip.upload.chunk_bytes');
         $body = $request->getContent();
         abort_if(strlen($body) === 0 || strlen($body) > $chunkBytes, 422, 'Ukuran potongan tidak valid.');

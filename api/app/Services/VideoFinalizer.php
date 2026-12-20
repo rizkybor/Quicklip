@@ -44,6 +44,7 @@ class VideoFinalizer
             'height' => $meta['height'],
             'size_bytes' => filesize($path) ?: $video->size_bytes,
             'mime' => mime_content_type($path) ?: null,
+            'video_codec' => $meta['video_codec'] ?? null,
             'expires_at' => now()->addDays($retention),
         ]);
 

@@ -50,7 +50,7 @@ return [
     |
     */
 
-    'expiration' => null,
+    'expiration' => (int) env('SANCTUM_EXPIRATION', 60 * 24 * 30), // menit; token login berlaku 30 hari
 
     /*
     |--------------------------------------------------------------------------

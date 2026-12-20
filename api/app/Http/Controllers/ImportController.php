@@ -6,10 +6,12 @@ use App\Http\Resources\VideoResource;
 use App\Models\SourceVideo;
 use App\Services\Pipeline;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /**
- * FR-INGEST-02: import video dari link YouTube publik mana pun. Unduhan dikerjakan worker (yt-dlp).
- * Video dari channel lain tetap boleh; kredit ke pemilik aslinya selalu dicantumkan (SourceVideo::sourceCredit).
+ * FR-INGEST-02: import video dari link YouTube atau Vidio publik. Unduhan dikerjakan worker (yt-dlp).
+ * Kredit ke pemilik aslinya selalu dicantumkan (SourceVideo::sourceCredit). Video yang dilindungi
+ * (Vidio Premier, siaran live, DRM, wajib login) ditolak — tidak ada upaya menembus perlindungan.
  */
 class ImportController extends Controller
 {
@@ -20,28 +22,74 @@ class ImportController extends Controller
             'rights_confirmed' => ['sometimes', 'boolean'],
         ]);
 
-        $id = self::youtubeId($data['url']);
-        abort_unless($id, 422, 'Link YouTube tidak dikenali. Contoh: https://www.youtube.com/watch?v=xxxxxxxxxxx');
+        $source = self::parseSource($data['url']);
+        if (isset($source['error'])) {
+            abort(422, $source['error']);
+        }
+        abort_unless($source, 422, 'Link tidak dikenali. Tempel link video YouTube (youtube.com/watch?v=…) atau Vidio (vidio.com/watch/…).');
+        if ($source['origin'] === 'vidio' && ! ($data['rights_confirmed'] ?? false)) {
+            throw ValidationException::withMessages(['rights_confirmed' => 'Centang konfirmasi bahwa Anda punya hak memakai video Vidio ini.']);
+        }
 
         $ws = $this->workspace();
 
-        $existing = $ws->videos()->where('source_ref', $id)->where('status', 'importing')->first();
+        $existing = $ws->videos()->where('origin', $source['origin'])->where('source_ref', $source['ref'])->where('status', 'importing')->first();
         abort_if($existing, 409, 'Video ini sedang diimpor.');
 
         $video = SourceVideo::create([
             'workspace_id' => $ws->id,
             'uploaded_by' => $request->user()->id,
-            'origin' => 'youtube',
-            'source_url' => "https://www.youtube.com/watch?v={$id}",
-            'source_ref' => $id,
+            'origin' => $source['origin'],
+            'source_url' => $source['url'],
+            'source_ref' => $source['ref'],
             'rights_confirmed_at' => ($data['rights_confirmed'] ?? false) ? now() : null,
-            'title' => "Video YouTube {$id}",
+            'title' => 'Video '.SourceVideo::PLATFORMS[$source['origin']]." {$source['ref']}",
             'status' => 'importing',
         ]);
         $video->update(['storage_key' => $video->dir().'/source.mp4']);
         $pipeline->dispatchImport($video);
 
         return (new VideoResource($video))->response()->setStatusCode(202);
+    }
+
+    /**
+     * Kenali sumber dari link. Null = bukan link yang didukung; ['error' => …] = dikenali tapi tidak boleh diimpor.
+     *
+     * @return array{origin: string, ref: string, url: string}|array{error: string}|null
+     */
+    public static function parseSource(string $url): ?array
+    {
+        if ($id = self::youtubeId($url)) {
+            return ['origin' => 'youtube', 'ref' => $id, 'url' => "https://www.youtube.com/watch?v={$id}"];
+        }
+
+        return self::vidioSource($url);
+    }
+
+    /**
+     * Link Vidio publik: vidio.com/watch/{id}-{slug} (atau /embed/). Query (utm_*, dll.) dibuang.
+     *
+     * @return array{origin: string, ref: string, url: string}|array{error: string}|null
+     */
+    public static function vidioSource(string $url): ?array
+    {
+        $url = trim($url);
+        $parts = parse_url(preg_match('#^https?://#i', $url) ? $url : "https://{$url}");
+        $host = strtolower($parts['host'] ?? '');
+        if (! in_array($host, ['vidio.com', 'www.vidio.com', 'm.vidio.com'], true)) {
+            return null;
+        }
+        $path = $parts['path'] ?? '';
+        if (preg_match('#^/(premier|live)/#', $path, $m)) {
+            return ['error' => $m[1] === 'live'
+                ? 'Siaran live Vidio tidak bisa diimpor.'
+                : 'Video ini dilindungi oleh Vidio (Premier) dan tidak bisa diimpor.'];
+        }
+        if (! preg_match('#^/(?:watch|embed)/(\d{1,12})-([a-z0-9-]{1,200})/?$#i', $path, $m)) {
+            return null;
+        }
+
+        return ['origin' => 'vidio', 'ref' => $m[1], 'url' => 'https://www.vidio.com/watch/'.$m[1].'-'.strtolower($m[2])];
     }
 
     /** Ambil id video (11 karakter) dari berbagai bentuk link YouTube. */

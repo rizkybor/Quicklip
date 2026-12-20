@@ -18,7 +18,7 @@ def test_merged_clip_renders_segments_back_to_back(tmp_path):
     out = tmp_path / "merged.mp4"
     segs = [{"start_ms": 1000, "end_ms": 3000}, {"start_ms": 8000, "end_ms": 11000}, {"start_ms": 4000, "end_ms": 5500}]
     words = [{"w": "satu", "s": 1200, "e": 1600, "c": 1}, {"w": "dua", "s": 8500, "e": 9000, "c": 1}]
-    render_clip(src, out, 1000, 5500, words, height=640, template="clean", style={}, crop={"mode": "fit"},
+    render_clip(src, out, 1000, 5500, words, size=(360, 640), template="clean", style={}, crop={"mode": "fit"},
                 watermark=False, brand=None, preview=True, segments=segs)
     info = ffmpeg.probe(out)
     assert abs(info["duration"] - 6.5) < 0.15  # 2 + 3 + 1,5 detik

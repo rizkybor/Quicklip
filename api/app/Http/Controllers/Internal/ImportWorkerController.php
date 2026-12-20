@@ -8,7 +8,7 @@ use App\Services\VideoFinalizer;
 use Illuminate\Http\Request;
 
 /**
- * Webhook internal untuk import YouTube. Worker: GET konteks → kirim "meta" (Laravel memutuskan
+ * Webhook internal untuk import link (YouTube/Vidio). Worker: GET konteks → kirim "meta" (Laravel memutuskan
  * boleh/tidak) → unduh sambil kirim "progress" → "imported" (validasi file) atau "failed".
  */
 class ImportWorkerController
@@ -18,7 +18,7 @@ class ImportWorkerController
         $ws = $video->workspace;
 
         return response()->json([
-            'video' => $video->only(['id', 'status', 'source_url', 'source_ref', 'storage_key']),
+            'video' => $video->only(['id', 'status', 'origin', 'source_url', 'source_ref', 'storage_key']),
             'media_root' => Media::path(''),
             'max_duration_sec' => min(config('quicklip.upload.max_duration_sec'), $ws->plan->max_video_minutes * 60),
             'max_bytes' => config('quicklip.upload.max_bytes'),

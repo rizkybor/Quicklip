@@ -16,9 +16,12 @@ class Workspace extends Model
 
     protected $guarded = ['credit_balance'];
 
+    /** Kunci API AI tidak boleh ikut terserialisasi ke mana pun. */
+    protected $hidden = ['ai_settings'];
+
     protected function casts(): array
     {
-        return ['custom_vocabulary' => 'array', 'credit_balance' => 'integer', 'watermark_default' => 'boolean', 'watermark_style' => 'array', 'description_templates' => 'array'];
+        return ['custom_vocabulary' => 'array', 'credit_balance' => 'integer', 'watermark_default' => 'boolean', 'watermark_style' => 'array', 'description_templates' => 'array', 'ai_settings' => 'encrypted:array'];
     }
 
     public function owner(): BelongsTo
@@ -77,5 +80,46 @@ class Workspace extends Model
     public function isFree(): bool
     {
         return $this->plan->code === 'free';
+    }
+
+    /**
+     * Konfigurasi AI untuk worker (berisi kunci API; hanya untuk endpoint internal).
+     * Null = pakai kredensial bawaan server.
+     *
+     * @return array{provider: string, model: string|null, api_key: string, base_url: string|null}|null
+     */
+    public function aiConfig(): ?array
+    {
+        $ai = $this->ai_settings;
+        if (! $ai || ($ai['provider'] ?? 'server') === 'server' || empty($ai['api_key'])) {
+            return null;
+        }
+
+        return [
+            'provider' => $ai['provider'],
+            'model' => $ai['model'] ?? null,
+            'api_key' => $ai['api_key'],
+            'base_url' => $ai['base_url'] ?? config("quicklip.ai_providers.{$ai['provider']}.base_url"),
+        ];
+    }
+
+    /**
+     * Ringkasan aman untuk ditampilkan (tanpa kunci API).
+     *
+     * @return array{provider: string, model: string|null, base_url: string|null, has_key: bool, key_hint: string|null, updated_at: string|null}
+     */
+    public function aiSummary(): array
+    {
+        $ai = $this->ai_settings ?? [];
+        $key = (string) ($ai['api_key'] ?? '');
+
+        return [
+            'provider' => $ai['provider'] ?? 'server',
+            'model' => $ai['model'] ?? null,
+            'base_url' => $ai['base_url'] ?? null,
+            'has_key' => $key !== '',
+            'key_hint' => $key !== '' ? '••••'.substr($key, -4) : null,
+            'updated_at' => $ai['updated_at'] ?? null,
+        ];
     }
 }

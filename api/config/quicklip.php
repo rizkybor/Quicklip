@@ -9,8 +9,9 @@ return [
     'ffprobe' => env('FFPROBE_BIN', 'ffprobe'),
 
     'upload' => [
+        'max_parallel' => 3,
         // FR-INGEST-01: ukuran maks per video (upload & import YouTube), dalam GB.
-        'max_bytes' => (int) (env('QUICKLIP_MAX_VIDEO_GB', 8) * 1024 ** 3),
+        'max_bytes' => (int) (env('QUICKLIP_MAX_VIDEO_GB', 3) * 1024 ** 3),
         'max_duration_sec' => 3 * 3600,    // maks 3 jam
         'chunk_bytes' => 4 * 1024 ** 2,    // di bawah post_max_size default PHP (8M)
         'mimes' => ['video/mp4', 'video/quicktime', 'video/x-matroska', 'video/webm'],
@@ -31,8 +32,9 @@ return [
     'publish_daily_limit_max' => 15,
 
     // Mode mock: YouTube & payment gateway disimulasikan sampai kredensial asli diisi.
-    'youtube_mock' => env('YOUTUBE_MOCK', true),
-    'payment_mock' => env('PAYMENT_MOCK', true),
+    // Default mati; harus dinyalakan eksplisit di .env. Pembayaran mock tidak pernah aktif di production.
+    'youtube_mock' => (bool) env('YOUTUBE_MOCK', false),
+    'payment_mock' => (bool) env('PAYMENT_MOCK', false) && env('APP_ENV') !== 'production',
 
     'topup' => ['credits' => 100, 'price_idr' => 59000, 'valid_days' => 90],
 
@@ -49,6 +51,37 @@ return [
      * Template deskripsi bawaan. Variabel {nama} diisi dari data clip; baris yang variabelnya
      * kosong dibuang. Kredit sumber video asli selalu ditambahkan sistem bila belum ada.
      */
+    /*
+    | Format keluaran clip per platform. Ukuran = resolusi target 1080p; plan menentukan kualitas
+    | maksimum (Free 720p). "custom" memakai lebar & tinggi bebas (genap, 240–3840 px).
+    */
+    /*
+    | Penyedia AI yang bisa dipilih per workspace. "server" = kredensial bawaan server
+    | (ANTHROPIC_API_KEY / `ant auth login` di worker).
+    */
+    'ai_providers' => [
+        'server' => ['label' => 'Bawaan server', 'needs_key' => false],
+        'claude' => ['label' => 'Claude (Anthropic)', 'needs_key' => true, 'default_model' => 'claude-opus-5-5',
+            'base_url' => 'https://api.anthropic.com/v1', 'key_url' => 'https://console.anthropic.com/settings/keys'],
+        'gemini' => ['label' => 'Gemini (Google)', 'needs_key' => true,
+            'base_url' => 'https://generativelanguage.googleapis.com/v1beta', 'key_url' => 'https://aistudio.google.com/apikey'],
+        'openai' => ['label' => 'GPT (OpenAI)', 'needs_key' => true,
+            'base_url' => 'https://api.openai.com/v1', 'key_url' => 'https://platform.openai.com/api-keys'],
+        'compatible' => ['label' => 'Lainnya (kompatibel OpenAI)', 'needs_key' => true],
+    ],
+
+    'output_presets' => [
+        ['id' => 'youtube_shorts', 'platform' => 'YouTube', 'name' => 'Shorts', 'width' => 1080, 'height' => 1920],
+        ['id' => 'ig_reels', 'platform' => 'Instagram', 'name' => 'Reels', 'width' => 1080, 'height' => 1920],
+        ['id' => 'ig_story', 'platform' => 'Instagram', 'name' => 'Story', 'width' => 1080, 'height' => 1920],
+        ['id' => 'ig_feed_portrait', 'platform' => 'Instagram', 'name' => 'Feed 4:5', 'width' => 1080, 'height' => 1350],
+        ['id' => 'ig_feed_square', 'platform' => 'Instagram', 'name' => 'Feed 1:1', 'width' => 1080, 'height' => 1080],
+        ['id' => 'fb_reels', 'platform' => 'Facebook', 'name' => 'Reels', 'width' => 1080, 'height' => 1920],
+        ['id' => 'fb_story', 'platform' => 'Facebook', 'name' => 'Story', 'width' => 1080, 'height' => 1920],
+        ['id' => 'fb_feed', 'platform' => 'Facebook', 'name' => 'Feed 4:5', 'width' => 1080, 'height' => 1350],
+        ['id' => 'fb_landscape', 'platform' => 'Facebook', 'name' => 'Video 16:9', 'width' => 1920, 'height' => 1080],
+    ],
+
     'description_templates' => [
         [
             'id' => 'ringkas',

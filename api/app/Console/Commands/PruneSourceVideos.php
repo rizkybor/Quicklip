@@ -34,7 +34,20 @@ class PruneSourceVideos extends Command
         $stuck = SourceVideo::where('status', 'importing')->where('updated_at', '<', now()->subHours(3))
             ->update(['status' => 'failed', 'error' => 'Import terhenti. Coba tempel link-nya lagi.']);
 
-        $this->info("{$count} video sumber dihapus, {$stuck} import macet ditandai gagal.");
+        // Upload yang ditinggalkan (> 24 jam tanpa potongan baru): hapus file .part-nya.
+        $abandoned = 0;
+        SourceVideo::where('status', 'uploading')->where('updated_at', '<', now()->subDay())
+            ->chunkById(100, function ($videos) use (&$abandoned) {
+                foreach ($videos as $video) {
+                    if ($video->storage_key) {
+                        Media::disk()->delete($video->storage_key.'.part');
+                    }
+                    $video->update(['status' => 'failed', 'error' => 'Upload tidak diselesaikan dalam 24 jam.']);
+                    $abandoned++;
+                }
+            });
+
+        $this->info("{$count} video sumber dihapus, {$stuck} import macet ditandai gagal, {$abandoned} upload terbengkalai dibersihkan.");
 
         return self::SUCCESS;
     }

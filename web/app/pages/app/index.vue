@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { Scissors, Trash2, RotateCw, Film, Clapperboard, Loader, Coins, Youtube, Upload, ChevronRight } from 'lucide-vue-next'
+import { Scissors, Trash2, RotateCw, Film, Clapperboard, Loader, Coins, Youtube, Upload, ChevronRight, Link2, HardDrive } from 'lucide-vue-next'
 definePageMeta({ layout: 'app', middleware: 'auth' })
+const NuxtLinkCmp = resolveComponent('NuxtLink')
+/** Ringkasan file sumber, mis. "2,47 GB · 1080p · MP4 · AV1". */
+const specLine = (v: any) => [bytes(v.size_bytes), v.width && v.height ? `${Math.min(v.width, v.height)}p` : null, v.format].filter(Boolean).join(' · ')
 useHead({ title: 'Video · Quicklip' })
 const { api } = useApi()
 const toast = useToast()
@@ -66,13 +69,13 @@ const openTo = (v: any) => (['ready', 'expired'].includes(v.status) ? `/app/vide
     <header class="flex flex-col gap-1">
       <p class="eyebrow">{{ greeting }}</p>
       <h1 class="page-title">Video</h1>
-      <p class="page-sub">Upload video panjang atau tempel link YouTube. Quicklip mencari momen terbaik untuk Shorts.</p>
+      <p class="page-sub">Upload video panjang atau tempel link YouTube/Vidio. Quicklip mencari momen terbaik untuk Shorts.</p>
     </header>
 
     <!-- ringkasan -->
     <!-- mobile: satu kartu ringkas 4 kolom; desktop: 4 tile -->
     <section aria-label="Ringkasan" class="card lg:!bg-transparent lg:!border-0 grid grid-cols-4 lg:gap-4 divide-x divide-[var(--border)] lg:divide-x-0">
-      <component :is="s.to ? resolveComponent('NuxtLink') : 'div'" v-for="s in stats" :key="s.label" :to="s.to"
+      <component :is="s.to ? NuxtLinkCmp : 'div'" v-for="s in stats" :key="s.label" :to="s.to"
         class="px-2 py-3 lg:rounded-lg lg:border lg:border-line lg:bg-surface lg:px-4 lg:py-4 flex flex-col items-center lg:items-start gap-0.5 lg:gap-2 text-center lg:text-left min-w-0"
         :class="s.to ? 'tap lg:hover:border-line-strong transition-colors' : ''">
         <span class="mono text-[18px] leading-6 lg:text-[28px] lg:leading-9 font-semibold order-1 lg:order-2">{{ s.value }}<span v-if="s.suffix" class="hidden lg:inline text-xs text-muted font-normal ml-1">{{ s.suffix }}</span></span>
@@ -113,7 +116,7 @@ const openTo = (v: any) => (['ready', 'expired'].includes(v.status) ? `/app/vide
       <ul v-else class="flex flex-col gap-2.5 lg:gap-0 lg:rounded-lg lg:border lg:border-line lg:bg-surface lg:divide-y lg:divide-[var(--border)]">
         <li v-for="v in shown" :key="v.id" class="card lg:!border-0 lg:!rounded-none lg:!bg-transparent p-3 lg:p-4 flex flex-col gap-3">
           <div class="flex gap-3 lg:gap-4 items-start lg:items-center">
-            <component :is="openTo(v) ? resolveComponent('NuxtLink') : 'div'" :to="openTo(v)"
+            <component :is="openTo(v) ? NuxtLinkCmp : 'div'" :to="openTo(v)"
               class="relative w-[112px] lg:w-[152px] aspect-video rounded-[10px] bg-canvas overflow-hidden shrink-0 border border-line tap">
               <img v-if="v.thumbnail_url" :src="v.thumbnail_url" alt="" class="size-full object-cover" loading="lazy">
               <Film v-else class="size-5 text-muted absolute inset-0 m-auto" />
@@ -121,12 +124,16 @@ const openTo = (v: any) => (['ready', 'expired'].includes(v.status) ? `/app/vide
             </component>
 
             <div class="flex-1 min-w-0 flex flex-col gap-1.5">
-              <component :is="openTo(v) ? resolveComponent('NuxtLink') : 'span'" :to="openTo(v)"
+              <component :is="openTo(v) ? NuxtLinkCmp : 'span'" :to="openTo(v)"
                 class="font-semibold text-[15px] leading-5 line-clamp-2 lg:line-clamp-1" :class="openTo(v) ? 'hover:underline' : ''">{{ v.title }}</component>
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs lg:text-[13px] text-muted">
                 <StatusPill :status="v.status" />
                 <span class="inline-flex items-center gap-1">
-                  <Youtube v-if="v.origin === 'youtube'" class="size-3.5" /><Upload v-else class="size-3.5" />{{ relative(v.created_at) }}
+                  <Youtube v-if="v.origin === 'youtube'" class="size-3.5" /><Link2 v-else-if="v.origin === 'vidio'" class="size-3.5" aria-label="Vidio" /><Upload v-else class="size-3.5" />{{ relative(v.created_at) }}
+                </span>
+                <span v-if="v.size_bytes && !['uploading', 'importing'].includes(v.status)" class="inline-flex items-center gap-1 whitespace-nowrap"
+                  :title="v.width ? `${v.width}×${v.height}` : 'Ukuran file sumber'">
+                  <HardDrive class="size-3.5 shrink-0" aria-hidden="true" /><span class="mono">{{ specLine(v) }}</span>
                 </span>
                 <span v-if="v.status === 'ready'">{{ v.clips_count }} clip</span>
               </div>

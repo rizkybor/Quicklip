@@ -8,7 +8,7 @@ from pathlib import Path
 from . import api, config
 from .analyze import Candidate, find_candidates, metadata
 from .llm import LLMError
-from .render import ingest, render_clip
+from .render import DEFAULT_CROP, ingest, output_size, render_clip
 from .transcribe import transcribe
 
 log = logging.getLogger("quicklip.pipeline")
@@ -137,11 +137,11 @@ def _clip_job(job_id: str, ctx: dict) -> None:
                 from .sports import EVENT_LABEL
                 start, end = c.s, c.e
                 hook = EVENT_LABEL.get(c.event or "other", "Momen panas")
-                crop = {"mode": "fit", "x": 0.5}  # seluruh lapangan terlihat, latar blur
             else:
                 start, end = max(0, c.s - 120), c.e + 250
                 hook = c.sentences[0].text
-                crop = {"mode": "center", "x": 0.5}
+            # Default semua clip: Shorts 9:16, seluruh frame terlihat dengan latar blur (bisa diubah di editor).
+            crop = dict(DEFAULT_CROP)
             payload.append({
                 "start_ms": max(0, start), "end_ms": min(int(duration * 1000), end),
                 "viral_score": c.score, "hook": hook, "reason": c.reason,
@@ -210,13 +210,11 @@ def _render(clip_id: str, quality: str, on_progress=None) -> None:
         raise RuntimeError("Video sumber sudah tidak tersedia (lewat masa retensi).")
 
     api.clip_event(clip_id, "rendering", quality=quality)
-    height = min(1920, r["max_height"]) if final else 960
-    if final and r["max_height"] < 1920:
-        height = 1280  # Free: 720p (720×1280)
+    size = output_size(clip.get("output"), final, r["max_height"])
     out = root / video["dir"] / "clips" / clip_id / (f"final-{int(time.time())}.mp4" if final else f"preview-{int(time.time())}.mp4")
 
     res = render_clip(
-        root / src_key, out, clip["start_ms"], clip["end_ms"], ctx["words"], height=height,
+        root / src_key, out, clip["start_ms"], clip["end_ms"], ctx["words"], size=size,
         template=clip["caption_template"], style=clip.get("caption_style") or {}, crop=clip.get("crop") or {},
         watermark=r["watermark"], brand=r.get("brand"), preview=not final, credit=r.get("source_credit"),
         channel_mark=r.get("channel_watermark"), mark_style=r.get("channel_watermark_style"),

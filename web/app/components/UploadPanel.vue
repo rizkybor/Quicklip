@@ -10,7 +10,7 @@ const ACCEPT = ['mp4', 'mov', 'mkv', 'webm']
 const narrow = ref(false)
 onMounted(() => { narrow.value = window.matchMedia('(max-width: 639px)').matches })
 const { workspace } = useSession()
-const maxBytes = computed(() => workspace.value?.max_video_bytes || 8 * 1024 ** 3)
+const maxBytes = computed(() => workspace.value?.max_video_bytes || 3 * 1024 ** 3)
 const maxGb = computed(() => Math.round(maxBytes.value / 1024 ** 3))
 
 async function upload(file: File) {
@@ -50,18 +50,29 @@ async function upload(file: File) {
   }
 }
 
-// FR-INGEST-02: import link YouTube publik; kredit ke pemilik asli selalu dicantumkan
+// FR-INGEST-02: import link YouTube / Vidio publik; kredit ke pemilik asli selalu dicantumkan
 const link = ref('')
 const importing = ref(false)
+const rights = ref(false)
 const YT = /^(https?:\/\/)?((www|m|music)\.)?(youtube\.com\/(watch\?|shorts\/|live\/)|youtu\.be\/)/i
+const VIDIO = /^(https?:\/\/)?((www|m)\.)?vidio\.com\//i
+const isVidio = computed(() => VIDIO.test(link.value.trim()))
+// Premier & live Vidio dilindungi: langsung beri tahu tanpa perlu mengirim.
+const vidioBlocked = computed(() => isVidio.value && /vidio\.com\/(premier|live)\//i.test(link.value)
+  ? 'Video Vidio Premier dan siaran live dilindungi, jadi tidak bisa diimpor.' : '')
+watch(isVidio, (v) => { if (!v) rights.value = false })
 
 async function importLink() {
-  if (!YT.test(link.value.trim())) return toast.error('Link tidak dikenali', 'Tempel link video YouTube, mis. youtube.com/watch?v=…')
+  const url = link.value.trim()
+  if (!YT.test(url) && !isVidio.value) return toast.error('Link tidak dikenali', 'Tempel link video YouTube (youtube.com/watch?v=…) atau Vidio (vidio.com/watch/…).')
+  if (vidioBlocked.value) return toast.error('Tidak bisa mengimpor', vidioBlocked.value)
+  if (isVidio.value && !rights.value) return toast.error('Konfirmasi hak pakai', 'Centang dulu bahwa Anda punya hak memakai video Vidio ini.')
   importing.value = true
   try {
-    const res = await api<any>('/imports', { method: 'POST', body: { url: link.value.trim() } })
+    const res = await api<any>('/imports', { method: 'POST', body: { url, rights_confirmed: isVidio.value ? rights.value : undefined } })
     toast.success('Import dimulai', 'Videonya sedang diunduh. Pantau progresnya di daftar.')
     link.value = ''
+    rights.value = false
     emit('imported', res.data)
   } catch (e: any) {
     toast.error('Tidak bisa mengimpor', e.message)
@@ -95,15 +106,25 @@ function onDrop(e: DragEvent) {
       <div class="relative flex-1 min-w-0">
         <Link2 class="size-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input v-model="link" class="input w-full !pl-9 !border-transparent !bg-transparent focus:!border-line-strong" type="url" inputmode="url"
-          aria-label="Link video YouTube" :placeholder="dragging ? 'Lepas untuk mengunggah' : narrow ? 'Tempel link YouTube' : 'Tempel link YouTube, atau seret video ke sini'" :disabled="importing">
+          aria-label="Link video YouTube atau Vidio" :placeholder="dragging ? 'Lepas untuk mengunggah' : narrow ? 'Tempel link video' : 'Tempel link YouTube atau Vidio, atau seret video ke sini'" :disabled="importing">
       </div>
-      <button v-if="link.trim()" class="btn btn-primary btn-sm shrink-0" :disabled="importing">{{ importing ? 'Mengimpor…' : 'Impor' }}</button>
+      <button v-if="link.trim()" class="btn btn-primary btn-sm shrink-0" :disabled="importing || !!vidioBlocked || (isVidio && !rights)">{{ importing ? 'Mengimpor…' : 'Impor' }}</button>
       <span v-else class="h-5 w-px bg-line-strong shrink-0" aria-hidden="true" />
       <button type="button" class="btn btn-ghost btn-sm shrink-0" @click="input?.click()"><Upload class="size-4" /><span class="sm:hidden">File</span><span class="hidden sm:inline">Unggah file</span></button>
       <input ref="input" type="file" class="hidden" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mkv"
         @change="(e: any) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = '' }">
     </form>
+    <div v-if="isVidio && !progress" class="mt-2 pt-2 border-t border-line px-1 flex flex-col gap-1.5 text-[13px]">
+      <p v-if="vidioBlocked" role="alert" class="text-danger">{{ vidioBlocked }}</p>
+      <template v-else>
+        <label class="flex items-start gap-2">
+          <input v-model="rights" type="checkbox" class="mt-0.5 accent-[var(--accent)]">
+          <span>Saya pemilik video ini atau punya izin untuk memakainya ulang.</span>
+        </label>
+        <p class="hint text-xs">Hanya video Vidio yang gratis dan terbuka untuk umum. Video berlangganan, Premier, live, atau ber-DRM akan ditolak. Kredit ke Vidio dan pemiliknya otomatis dicantumkan.</p>
+      </template>
+    </div>
   </div>
-  <p class="hidden sm:block hint text-xs mt-2 px-1">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · video dari link YouTube otomatis mencantumkan channel aslinya</p>
+  <p class="hidden sm:block hint text-[11px] leading-4 mt-1.5 px-1">MP4, MOV, MKV, WebM · maks {{ maxGb }} GB · link YouTube/Vidio otomatis mencantumkan sumber</p>
   </div>
 </template>

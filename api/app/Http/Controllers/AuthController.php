@@ -17,7 +17,12 @@ class AuthController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'email' => ['required', 'email', 'max:191', 'unique:users,email'],
-            'password' => ['required', Password::min(8)],
+            'password' => ['required', Password::min(8)->letters()->numbers()],
+        ], [
+            'email.unique' => 'Email ini sudah terdaftar. Silakan masuk.',
+            'password.min' => 'Password minimal 8 karakter.',
+            'password.letters' => 'Password harus berisi huruf.',
+            'password.numbers' => 'Password harus berisi angka.',
         ]);
 
         $user = User::create($data);

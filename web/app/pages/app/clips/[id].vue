@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -30,7 +30,7 @@ let raf = 0
 useHead(() => ({ title: `${clip.value?.title || 'Editor clip'} · Quicklip` }))
 
 // ───────── data ─────────
-const EDITABLE = ['start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags'] as const
+const EDITABLE = ['start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags', 'output'] as const
 
 function resetDraft(c: any) {
   for (const k of EDITABLE) draft[k] = JSON.parse(JSON.stringify(c[k] ?? (k === 'caption_overrides' ? {} : null)))
@@ -44,6 +44,7 @@ function resetDraft(c: any) {
 async function load() {
   clip.value = (await api<any>(`/clips/${route.params.id}`)).data
   resetDraft(clip.value)
+  if (clip.value.description_auto?.status === 'processing') pollDescribe() // clip manual baru: AI masih menulis
 }
 onMounted(async () => {
   try { await load() } catch (e: any) { toast.error('Clip tidak ditemukan', e.message); return navigateTo('/app') }
@@ -99,6 +100,75 @@ const clipWords = computed(() => (showDub.value ? dubWords.value : (showTranslat
 const ctxStart = computed(() => Math.max(0, Math.min(words.value[0]?.s ?? 0, draft.start_ms) - 500))
 const ctxEnd = computed(() => Math.max(words.value.at(-1)?.e ?? 0, draft.end_ms) + 500)
 const fitMode = computed(() => draft.crop?.mode === 'fit')
+
+// ───────── tampilan video (bingkai 9:16) ─────────
+// Rumus sama dengan render.py (crop_box / fit_box): elemen video berukuran EW×EH (satuan lebar layar),
+// digeser oleh x/y seperti CSS object-position, diperbesar oleh zoom 1–3.
+const srcAspect = ref(16 / 9)
+// tinggi bingkai keluaran dalam satuan lebarnya (9:16 → 1,78; 4:5 → 1,25; 16:9 → 0,56)
+const screenH = computed(() => (draft.output?.height || 1920) / (draft.output?.width || 1080))
+const view = computed(() => ({
+  x: draft.crop?.x ?? 0.5, y: draft.crop?.y ?? 0.5, zoom: draft.crop?.zoom ?? 1, bg: draft.crop?.bg ?? 'blur',
+}))
+const box = computed(() => {
+  const a = srcAspect.value, z = view.value.zoom
+  const ew = fitMode.value ? z : z * Math.max(1, a * screenH.value)
+  return { ew, eh: ew / a }
+})
+const videoStyle = computed(() => {
+  const { ew, eh } = box.value
+  return {
+    width: `${ew * 100}%`, height: `${(eh / screenH.value) * 100}%`,
+    left: `${view.value.x * (1 - ew) * 100}%`, top: `${(view.value.y * (screenH.value - eh) / screenH.value) * 100}%`,
+  }
+})
+const fitBand = computed(() => fitMode.value && box.value.eh < screenH.value - 0.001) // ada ruang latar
+const canPanX = computed(() => box.value.ew > 1.001)
+const canPanY = computed(() => Math.abs(screenH.value - box.value.eh) > 0.001)
+function setView(patch: Record<string, any>) {
+  const mode = patch.mode ?? (fitMode.value ? 'fit' : 'manual')
+  draft.crop = { ...draft.crop, ...patch, mode }
+}
+function setFrameMode(mode: 'fill' | 'fit') {
+  setView({ mode: mode === 'fit' ? 'fit' : 'manual', zoom: 1, y: 0.5, ...(mode === 'fit' && !draft.crop?.bg ? { bg: 'blur' } : {}) })
+}
+function resetView() { setView({ x: 0.5, y: 0.5, zoom: 1 }) }
+const frameSummary = computed(() => {
+  const parts = [fitMode.value ? 'Seluruh frame' : FRAME_MODES.value[1]!.l]
+  if (view.value.zoom > 1.001) parts.push(`zoom ${Math.round(view.value.zoom * 100)}%`)
+  if (fitMode.value && fitBand.value) parts.push(view.value.bg === 'black' ? 'latar hitam' : 'latar blur')
+  return parts.join(' · ')
+})
+
+// Geser video langsung di preview. Klik tanpa geser tetap play/pause.
+let drag: { px: number; py: number; x: number; y: number; w: number; moved: boolean } | null = null
+function onPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  drag = { px: e.clientX, py: e.clientY, x: view.value.x, y: view.value.y, w: stage.value?.clientWidth || 1, moved: false }
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+}
+function onPointerMove(e: PointerEvent) {
+  if (!drag) return
+  const dx = (e.clientX - drag.px) / drag.w, dy = (e.clientY - drag.py) / drag.w
+  if (!drag.moved && Math.hypot(dx, dy) * drag.w < 5) return
+  drag.moved = true
+  const { ew, eh } = box.value
+  const clamp = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000
+  const patch: Record<string, number> = {}
+  if (canPanX.value) patch.x = clamp(drag.x + dx / (1 - ew))
+  if (canPanY.value) patch.y = clamp(drag.y + dy / (screenH.value - eh))
+  if (Object.keys(patch).length) setView(patch)
+}
+function onPointerUp() {
+  const wasDrag = drag?.moved
+  drag = null
+  if (!wasDrag) toggle()
+}
+function onWheel(e: WheelEvent) {
+  if (!e.ctrlKey && !e.metaKey) return // pinch trackpad / Ctrl+scroll = zoom
+  e.preventDefault()
+  setView({ zoom: Math.round(Math.max(1, Math.min(3, view.value.zoom - e.deltaY * 0.01)) * 100) / 100 })
+}
 const durationMs = computed(() => segs.value.reduce((n, s) => n + s.end_ms - s.start_ms, 0))
 
 const dirty = computed(() => {
@@ -108,7 +178,8 @@ const dirty = computed(() => {
     || (merged.value && JSON.stringify(draft.segments) !== JSON.stringify(clip.value.segments))
     || draft.caption_template !== clip.value.caption_template
     || JSON.stringify(draft.caption_style) !== JSON.stringify(clip.value.caption_style)
-    || JSON.stringify(draft.crop) !== JSON.stringify(clip.value.crop)
+    || stable(draft.crop) !== stable(clip.value.crop)
+    || outKey(draft.output) !== outKey(clip.value.output)
     || !!draft.source_credit !== !!clip.value.source_credit
     || draft.caption_language !== clip.value.caption_language
     || (draft.music_track_id ?? null) !== (clip.value.music_track_id ?? null)
@@ -122,6 +193,10 @@ const dirty = computed(() => {
     || JSON.stringify(tags) !== JSON.stringify(clip.value.hashtags)
 })
 
+/** JSON dengan kunci terurut: urutan kunci crop dari server bisa berbeda dari draf. */
+function stable(o: any) {
+  return JSON.stringify(Object.keys(o ?? {}).sort().reduce((a: any, k) => { a[k] = o[k]; return a }, {}))
+}
 function parseTags(s: string) {
   return (s || '').split(/[\s,]+/).filter(Boolean).map(t => '#' + t.replace(/^#+/, ''))
 }
@@ -134,6 +209,7 @@ async function save(silent = false) {
       start_ms: draft.start_ms, end_ms: draft.end_ms, caption_template: draft.caption_template,
       caption_style: draft.caption_style, crop: draft.crop, source_credit: !!draft.source_credit, caption_language: draft.caption_language, music_track_id: draft.music_track_id || null, music_volume: draft.music_volume, source_volume: draft.source_volume, music_offset_ms: draft.music_offset_ms, channel_watermark: !!draft.channel_watermark, title: draft.title || null,
       description: draft.description || null, hashtags: parseTags(draft.hashtagsText),
+      output: draft.output?.preset === 'custom' ? { preset: 'custom', width: draft.output.width, height: draft.output.height } : { preset: draft.output?.preset ?? 'youtube_shorts' },
     }
     if (Object.keys(draft.caption_overrides).length) body.caption_overrides = draft.caption_overrides
     if (merged.value) { body.segments = draft.segments; delete body.start_ms; delete body.end_ms }
@@ -176,7 +252,11 @@ function seek(ms: number) {
   if (video.value) video.value.currentTime = ms / 1000
   nowMs.value = ms
 }
-function onMeta() { segIdx.value = 0; seek(segs.value[0]!.start_ms) }
+function onMeta() {
+  const v = video.value
+  if (v?.videoWidth && v.videoHeight) srcAspect.value = v.videoWidth / v.videoHeight
+  segIdx.value = 0; seek(segs.value[0]!.start_ms)
+}
 function onKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement)?.closest('input,textarea,select')) return
   if (e.code === 'Space') { e.preventDefault(); toggle() }
@@ -328,6 +408,88 @@ function syncDub() {
 watch([clipNow, playing, () => draft.dub_enabled, () => draft.dub_offset_ms, () => draft.dub_source_volume, () => draft.source_volume], syncDub)
 onMounted(() => { if (clip.value?.dub?.status === 'processing') pollDub() })
 
+// ───────── format output (platform) ─────────
+const PLATFORMS = ['YouTube', 'Instagram', 'Facebook', 'Custom'] as const
+const presets = computed<any[]>(() => clip.value?.output_presets ?? [])
+const platform = ref<string>('YouTube')
+const outKey = (o: any) => o ? `${o.preset}:${o.preset === 'custom' ? `${o.width}x${o.height}` : ''}` : ''
+function ratioLabel(w: number, h: number) {
+  const g = (a: number, b: number): number => (b ? g(b, a % b) : a)
+  const d = g(w, h), rw = w / d, rh = h / d
+  return rw <= 32 && rh <= 32 ? `${rw}:${rh}` : (w / h).toFixed(2)
+}
+function pickPreset(p: any) { draft.output = { preset: p.id, width: p.width, height: p.height, platform: p.platform, name: p.name } }
+const custom = reactive({ width: 1080, height: 1920 })
+watch(() => clip.value?.output, o => {
+  if (!o) return
+  platform.value = o.platform
+  if (o.preset === 'custom') Object.assign(custom, { width: o.width, height: o.height })
+}, { immediate: true })
+function applyCustom() {
+  const even = (v: number) => Math.max(240, Math.min(3840, Math.round((+v || 0) / 2) * 2))
+  custom.width = even(custom.width); custom.height = even(custom.height)
+  draft.output = { preset: 'custom', width: custom.width, height: custom.height, platform: 'Custom', name: `${custom.width}×${custom.height}` }
+}
+function customRatio(w: number, h: number) { custom.width = w; custom.height = h; applyCustom() }
+function selectPlatform(p: string) {
+  platform.value = p
+  if (p === 'Custom') { if (draft.output?.preset !== 'custom') { custom.width = draft.output?.width ?? 1080; custom.height = draft.output?.height ?? 1920 } }
+  else if (draft.output?.platform !== p) { const first = presets.value.find(x => x.platform === p); if (first) pickPreset(first) }
+}
+const customInvalid = computed(() => {
+  const r = Math.max(custom.width, custom.height) / Math.min(custom.width, custom.height)
+  return r > 3 ? 'Rasio maksimal 3:1.' : ''
+})
+const outputSummary = computed(() => {
+  const o = draft.output
+  return o ? `${o.platform === 'Custom' ? 'Custom' : `${o.platform} ${o.name}`} · ${o.width}×${o.height} (${ratioLabel(o.width, o.height)})` : ''
+})
+const stageStyle = computed(() => {
+  const w = draft.output?.width || 1080, h = draft.output?.height || 1920
+  return { aspectRatio: `${w} / ${h}`, width: `min(100%, calc(var(--stage-max-h) * ${(w / h).toFixed(4)}))`, '--stage-w': '100cqmin' }
+})
+const isStory = computed(() => /story/i.test(draft.output?.preset || ''))
+
+const portrait = computed(() => (draft.output?.height ?? 1920) > (draft.output?.width ?? 1080))
+const FRAME_MODES = computed(() => [{ k: 'fit' as const, l: 'Seluruh frame' }, { k: 'fill' as const, l: portrait.value ? 'Portrait penuh' : 'Isi penuh' }])
+function posLabel(v: number, lo: string, hi: string) {
+  return Math.abs(v - 0.5) < 0.02 ? 'Tengah' : v < 0.5 ? `${lo} ${Math.round((0.5 - v) * 200)}%` : `${hi} ${Math.round((v - 0.5) * 200)}%`
+}
+
+// ───────── deskripsi otomatis ─────────
+const describing = computed(() => clip.value?.description_auto?.status === 'processing')
+let describePoll = false
+async function pollDescribe() {
+  if (describePoll) return
+  describePoll = true
+  try {
+    for (let i = 0; i < 60 && clip.value?.description_auto?.status === 'processing'; i++) {
+      await new Promise(r => setTimeout(r, 2000))
+      const before = { description: clip.value.description, tags: (clip.value.hashtags || []).join(' ') }
+      const fresh = (await api<any>(`/clips/${clip.value.id}`)).data
+      if (fresh.description_auto?.status === 'processing') continue
+      // Hanya ganti isian yang belum diubah kreator di editor.
+      const keepDesc = draft.description !== before.description, keepTags = draft.hashtagsText !== before.tags
+      clip.value = { ...clip.value, ...pick(fresh, ['description', 'summary', 'hashtags', 'description_auto', 'template_vars']) }
+      if (!keepDesc) draft.description = fresh.description
+      if (!keepTags) draft.hashtagsText = (fresh.hashtags || []).join(' ')
+      if (fresh.description_auto?.source === 'ai') toast.success('Deskripsi ditulis AI', 'Cek lagi sebelum publish.')
+    }
+  } catch { /* status tetap terlihat di panel; kreator bisa klik ulang */ } finally { describePoll = false }
+}
+function pick(o: any, keys: string[]) { return Object.fromEntries(keys.map(k => [k, o[k]])) }
+async function autoDescribe(templateId?: string) {
+  const existing = (draft.description || '').replace(clip.value.template_vars?.sumber || '\u0000', '').trim()
+  const original = (clip.value.description || '').replace(clip.value.template_vars?.sumber || '\u0000', '').trim()
+  if (existing && existing !== original && !confirm('Ganti deskripsi yang sedang kamu tulis dengan deskripsi otomatis?')) return
+  if (!(await save(true))) return
+  try {
+    clip.value = (await api<any>(`/clips/${clip.value.id}/describe`, { method: 'POST', body: { template_id: templateId || null } })).data
+    draft.description = clip.value.description // isian template langsung tampil selagi AI menulis
+    pollDescribe()
+  } catch (e: any) { toast.error('Gagal membuat deskripsi', e.message) }
+}
+
 // ───────── ringkasan grup sidebar ─────────
 const TEMPLATE_NAMES: Record<string, string> = TEMPLATE_LABELS as any
 const langOptions = computed(() => [
@@ -457,15 +619,18 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
 
       <!-- preview -->
       <section class="order-1 lg:order-none bg-canvas flex flex-col min-h-0 items-center justify-center gap-4 p-4 lg:p-6">
-        <div ref="stage" class="relative h-[min(58dvh,560px)] lg:h-full max-h-[640px] aspect-[9/16] rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:inline-size]"
-          style="--stage-w: 100cqw">
+        <div ref="stage" class="relative rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:size] [--stage-max-h:min(58dvh,560px)] lg:[--stage-max-h:min(640px,calc(100dvh-260px))]"
+          :style="stageStyle">
           <!-- mode "fit": seluruh frame di tengah, latar blur (perkiraan; hasil render memakai video asli yang di-blur) -->
-          <img v-if="fitMode && clip.thumbnail_url" :src="clip.thumbnail_url" alt="" aria-hidden="true"
+          <div v-if="fitBand && view.bg === 'black'" class="absolute inset-0 bg-black" />
+          <img v-else-if="fitBand && clip.thumbnail_url" :src="clip.thumbnail_url" alt="" aria-hidden="true"
             class="absolute inset-0 size-full object-cover scale-110 blur-xl brightness-75">
-          <video v-if="clip.video?.proxy_url" ref="video" :src="clip.video.proxy_url" class="relative size-full"
-            :class="fitMode ? 'object-contain' : 'object-cover'"
-            :style="fitMode ? undefined : { objectPosition: `${(draft.crop?.x ?? 0.5) * 100}% 50%` }" playsinline preload="auto"
-            @loadedmetadata="onMeta" @play="playing = true" @pause="playing = false; tick()" @seeked="tick(); syncBgm()" @click="toggle" />
+          <video v-if="clip.video?.proxy_url" ref="video" :src="clip.video.proxy_url"
+            class="absolute max-w-none object-fill touch-none select-none"
+            :class="canPanX || canPanY ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'"
+            :style="videoStyle" playsinline preload="auto"
+            @loadedmetadata="onMeta" @play="playing = true" @pause="playing = false; tick()" @seeked="tick(); syncBgm()"
+            @pointerdown="onPointerDown" @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="drag = null" @wheel="onWheel" />
           <div v-else class="absolute inset-0 grid place-items-center p-6 text-center hint">Video sumber sudah dihapus (lewat masa retensi). Clip final tetap bisa didownload.</div>
           <CaptionOverlay :words="clipWords" :time-ms="nowMs" :template="draft.caption_template" :style-opts="draft.caption_style"
             :active-color="clip.video?.brand?.active" />
@@ -637,22 +802,85 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           </div>
         </EditorSection>
 
-        <EditorSection id="frame" title="Bingkai" :icon="Crop" :summary="fitMode ? 'Seluruh frame' : 'Isi layar'">
-          <div class="field">
-            <span class="label">Bingkai</span>
-            <div class="grid grid-cols-2 gap-2">
-              <button v-for="m in [{ k: 'crop', l: 'Isi layar' }, { k: 'fit', l: 'Seluruh frame' }]" :key="m.k"
-                class="h-8 rounded-md border text-[13px] font-semibold"
-                :class="(fitMode ? 'fit' : 'crop') === m.k ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
-                @click="draft.crop = { ...draft.crop, mode: m.k === 'fit' ? 'fit' : 'manual' }">{{ m.l }}</button>
-            </div>
-            <span class="hint text-xs">Seluruh frame cocok untuk pertandingan: lapangan utuh terlihat dengan latar blur.</span>
+        <EditorSection id="output" title="Format output" :icon="MonitorSmartphone" :summary="outputSummary">
+          <div class="grid grid-cols-4 gap-1 rounded-md bg-soft p-1" role="tablist" aria-label="Platform">
+            <button v-for="p in PLATFORMS" :key="p" role="tab" :aria-selected="platform === p"
+              class="h-8 rounded text-[12px] font-semibold" :class="platform === p ? 'bg-surface shadow-sm' : 'text-muted hover:text-[var(--text)]'"
+              @click="selectPlatform(p)">{{ p }}</button>
           </div>
-          <label v-if="!fitMode" class="field"><span class="label">Reframe horizontal</span>
-            <input type="range" min="0" max="1" step="0.01" class="accent-[var(--accent)]" :value="draft.crop?.x ?? 0.5"
-              @input="(e: any) => draft.crop = { ...draft.crop, x: +e.target.value, mode: 'manual' }">
-            <span class="hint text-xs">Deteksi wajah belum aktif; geser untuk memusatkan pembicara.</span>
-          </label>
+          <div v-if="platform !== 'Custom'" class="grid grid-cols-4 gap-1.5">
+            <button v-for="p in presets.filter(x => x.platform === platform)" :key="p.id"
+              class="rounded-md border px-1 py-2 flex flex-col items-center gap-1 text-[11.5px] leading-4 font-semibold text-center"
+              :class="draft.output?.preset === p.id ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
+              :aria-pressed="draft.output?.preset === p.id" @click="pickPreset(p)">
+              <span class="h-8 grid place-items-center" aria-hidden="true">
+                <span class="block rounded-[3px] border border-current bg-current/40"
+                  :style="{ width: `${Math.round(32 * Math.min(1, p.width / p.height))}px`, height: `${Math.round(32 * Math.min(1, p.height / p.width))}px` }" /></span>
+              <span>{{ p.name }}</span>
+              <span class="mono text-[10px] text-muted font-normal">{{ ratioLabel(p.width, p.height) }}</span>
+            </button>
+          </div>
+          <template v-else>
+            <div class="flex items-end gap-2">
+              <label class="field flex-1"><span class="label">Lebar (px)</span>
+                <input v-model.number="custom.width" type="number" min="240" max="3840" step="2" class="input mono" @change="applyCustom"></label>
+              <button class="btn btn-ghost btn-sm !px-2 mb-1" aria-label="Tukar lebar dan tinggi" title="Tukar"
+                @click="customRatio(custom.height, custom.width)"><ArrowLeftRight class="size-4" /></button>
+              <label class="field flex-1"><span class="label">Tinggi (px)</span>
+                <input v-model.number="custom.height" type="number" min="240" max="3840" step="2" class="input mono" @change="applyCustom"></label>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button v-for="r in [[1080, 1920], [1080, 1350], [1080, 1080], [1920, 1080], [1440, 1080]]" :key="r.join()" class="chip hover:border-muted"
+                @click="customRatio(r[0]!, r[1]!)">{{ ratioLabel(r[0]!, r[1]!) }}</button>
+            </div>
+            <p v-if="customInvalid" class="text-xs text-danger" role="alert">{{ customInvalid }}</p>
+          </template>
+          <p class="hint text-xs">Kualitas final mengikuti plan{{ workspace?.plan.features.watermark ? ' (Free: 720p)' : ' (maks 1080p)' }}. Preview dirender ulang setelah disimpan.</p>
+          <p v-if="isStory" class="hint text-xs">Story: area ±14% atas dan ±20% bawah tertutup tombol aplikasi; caption posisi Tengah paling aman.</p>
+          <p v-else-if="draft.output && draft.output.width > draft.output.height" class="hint text-xs">Format mendatar: cocok untuk feed/video Facebook, bukan Shorts/Reels.</p>
+        </EditorSection>
+
+        <EditorSection id="frame" title="Tampilan video" :icon="Crop" :summary="frameSummary">
+          <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Bingkai video">
+            <button v-for="m in FRAME_MODES" :key="m.k" role="radio" :aria-checked="(fitMode ? 'fit' : 'fill') === m.k"
+              class="rounded-md border p-2 flex flex-col items-center gap-1.5 text-[12px] font-semibold"
+              :class="(fitMode ? 'fit' : 'fill') === m.k ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
+              @click="setFrameMode(m.k)">
+              <span class="relative w-7 aspect-[9/16] rounded-[3px] border border-current overflow-hidden" aria-hidden="true">
+                <span v-if="m.k === 'fill'" class="absolute inset-0 bg-current opacity-60" />
+                <template v-else><span class="absolute inset-0 bg-current opacity-15" /><span class="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[32%] bg-current opacity-60" /></template>
+              </span>
+              {{ m.l }}<span v-if="m.k === 'fit'" class="text-[10px] font-normal text-muted -mt-1">default</span>
+            </button>
+          </div>
+          <p class="hint text-xs">{{ fitMode ? 'Seluruh frame terlihat (cocok untuk pertandingan). Zoom untuk memperbesar area penting.' : `Video memenuhi bingkai ${ratioLabel(draft.output?.width ?? 1080, draft.output?.height ?? 1920)}. Geser untuk memusatkan pembicara atau objek.` }}</p>
+
+          <label class="field"><span class="label flex justify-between">Zoom <span class="mono text-muted">{{ Math.round(view.zoom * 100) }}%</span></span>
+            <input type="range" min="1" max="3" step="0.05" class="accent-[var(--accent)]" :value="view.zoom"
+              @input="(e: any) => setView({ zoom: +e.target.value })"></label>
+          <label class="field"><span class="label flex justify-between">Posisi horizontal <span class="mono text-muted">{{ posLabel(view.x, 'Kiri', 'Kanan') }}</span></span>
+            <input type="range" min="0" max="1" step="0.01" class="accent-[var(--accent)]" :value="view.x" :disabled="!canPanX"
+              @input="(e: any) => setView({ x: +e.target.value })"></label>
+          <label class="field"><span class="label flex justify-between">Posisi vertikal <span class="mono text-muted">{{ posLabel(view.y, 'Atas', 'Bawah') }}</span></span>
+            <input type="range" min="0" max="1" step="0.01" class="accent-[var(--accent)]" :value="view.y" :disabled="!canPanY"
+              @input="(e: any) => setView({ y: +e.target.value })"></label>
+          <div class="grid grid-cols-3 gap-2">
+            <button v-for="p in [{ l: 'Kiri', x: 0 }, { l: 'Tengah', x: 0.5 }, { l: 'Kanan', x: 1 }]" :key="p.l" class="btn btn-sm"
+              :disabled="!canPanX" @click="setView({ x: p.x })">{{ p.l }}</button>
+          </div>
+          <div v-if="fitMode && fitBand" class="field">
+            <span class="label">Latar</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button v-for="b in [{ k: 'blur', l: 'Blur' }, { k: 'black', l: 'Hitam' }]" :key="b.k"
+                class="h-8 rounded-md border text-[13px] font-semibold"
+                :class="view.bg === b.k ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
+                @click="setView({ bg: b.k })">{{ b.l }}</button>
+            </div>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="hint text-xs">Seret video di preview untuk menggeser · Ctrl + scroll untuk zoom</span>
+            <button class="btn btn-ghost btn-sm shrink-0" @click="resetView"><Undo2 class="size-4" />Reset</button>
+          </div>
         </EditorSection>
 
         <EditorSection id="audio" title="Audio & backsound" :icon="Music" :summary="audioSummary">
@@ -714,10 +942,21 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
               <span class="eyebrow !text-[10px] block">{{ o.style }}</span>{{ o.title }}</button>
           </div>
           <TitleReferences :clip="clip" v-model="draft.title" :tags="draft.hashtagsText" @tag="t => draft.hashtagsText = `${draft.hashtagsText || ''} ${t}`.trim()" />
-          <label class="field"><span class="label">Deskripsi</span><textarea v-model="draft.description" class="input" rows="6" />
-            <span v-if="clip.source" class="hint text-xs">Kredit video asli selalu ditambahkan otomatis saat disimpan dan saat publish.</span></label>
+          <div class="field">
+            <div class="flex items-center justify-between gap-2">
+              <label for="clip-description" class="label">Deskripsi</label>
+              <span v-if="describing" class="text-xs text-muted flex items-center gap-1.5" role="status">
+                <span class="size-3 rounded-full border-2 border-accent border-t-transparent animate-spin" />AI sedang menulis…</span>
+              <span v-else-if="clip.description_auto?.source === 'ai'" class="text-xs text-muted flex items-center gap-1"><Sparkles class="size-3.5" />Ditulis AI</span>
+              <span v-else-if="clip.description_auto?.source === 'template'" class="text-xs text-muted">Dari template</span>
+            </div>
+            <textarea id="clip-description" v-model="draft.description" class="input" rows="6" />
+            <span v-if="!describing && clip.description_auto?.source === 'template' && clip.description_auto?.error" class="hint text-xs">
+              {{ clip.description_auto.error }}</span>
+            <span v-if="clip.source" class="hint text-xs">Kredit video asli selalu ditambahkan otomatis saat disimpan dan saat publish.</span>
+          </div>
           <DescriptionTemplatePicker :vars="templateVars(clip, draft.title, draft.hashtagsText)" :current="draft.description" :credit="clip.template_vars?.sumber"
-            @apply="t => draft.description = t" />
+            :busy="describing" @apply="t => draft.description = t" @auto="autoDescribe" />
           <label class="field"><span class="label">Hashtag</span><input v-model="draft.hashtagsText" class="input" placeholder="#Shorts #investasi">
             <span class="hint text-xs">3–5 hashtag, wajib #Shorts.</span></label>
           <ul v-if="!dirty && clip.hashtag_issues.length"><li v-for="i in clip.hashtag_issues" :key="i.code" class="hint hint-error text-xs">{{ i.message }}</li></ul>
