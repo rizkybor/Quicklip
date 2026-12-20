@@ -1,4 +1,7 @@
-from quicklip.importer import TooLarge, _friendly, format_for
+import pytest
+
+from quicklip import config, importer
+from quicklip.importer import PROTECTED_VIDIO, ProtectedVideo, TooLarge, _friendly, check_public, format_for
 
 
 def test_format_prefers_1080p_then_falls_back_within_size_cap():
@@ -39,3 +42,38 @@ def test_whisper_subword_tokens_are_merged(monkeypatch, tmp_path):
     assert r["words"][1]["e"] == 1200
     assert seen["language"] is None
     assert seen["initial_prompt"] == "Milizac - Paris-SG. Zaïre-Emery."
+
+
+# --- Vidio: hanya video yang terbuka untuk umum ---------------------------------------------
+
+def test_vidio_public_video_passes_protection_check():
+    check_public("vidio", {"extractor_key": "Vidio", "formats": [{"url": "https://x/a.m3u8"}]})
+    check_public("youtube", {"extractor_key": "Youtube", "formats": []})  # YouTube tidak dicek di sini
+
+
+
+@pytest.mark.parametrize("info", [
+    {"extractor_key": "VidioPremier", "formats": [{"url": "u"}]},
+    {"extractor_key": "Vidio", "is_live": True, "formats": [{"url": "u"}]},
+    {"extractor_key": "Vidio", "formats": [{"url": "u", "has_drm": True}]},
+    {"extractor_key": "Vidio", "formats": []},
+])
+def test_vidio_protected_videos_are_rejected_before_download(info):
+    with pytest.raises(ProtectedVideo):
+        check_public("vidio", info)
+
+
+def test_vidio_options_never_use_account_cookies_or_other_extractors(monkeypatch):
+    monkeypatch.setattr(config, "YTDLP_COOKIES", "/tmp/cookies.txt")
+    vidio = importer._base_opts("vidio")
+    assert vidio["allowed_extractors"] == ["Vidio"] and "cookiefile" not in vidio
+    assert importer._base_opts("youtube")["cookiefile"] == "/tmp/cookies.txt"
+
+
+@pytest.mark.parametrize("err", [
+    "ERROR: [Vidio] x: Failed to download m3u8 information: HTTP Error 404: Not Found",
+    "ERROR: [Vidio] x: This video is only available for registered users with the appropriate subscription",
+    "ERROR: This video is DRM protected",
+])
+def test_vidio_errors_become_clear_protected_message(err):
+    assert _friendly(Exception(err), "vidio") == PROTECTED_VIDIO

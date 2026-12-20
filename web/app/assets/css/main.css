@@ -51,6 +51,11 @@
 }
 
 html, body { background: var(--bg); color: var(--text); }
+/* Semua elemen yang bisa diklik memakai kursor tangan; yang nonaktif memakai not-allowed. */
+button, [role="button"], [role="tab"], [role="radio"], [role="switch"], a[href], summary, select, label[for],
+label:has(> input[type="checkbox"]), label:has(> input[type="radio"]),
+input[type="checkbox"], input[type="radio"], input[type="range"], input[type="file"], input[type="color"] { cursor: pointer; }
+button:disabled, [aria-disabled="true"], select:disabled, input:disabled, fieldset:disabled * { cursor: not-allowed; }
 body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; -webkit-font-smoothing: antialiased; }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
@@ -93,6 +98,10 @@ html { -webkit-tap-highlight-color: transparent; text-size-adjust: 100%; }
   /* Kerangka halaman dashboard: ruang untuk tab bar bawah di mobile */
   .app-page { @apply mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8 pt-4 lg:pt-8 pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-12; }
   .page-title { @apply text-[22px] leading-7 lg:text-[28px] lg:leading-9 font-bold tracking-[-.01em]; }
+  .settings-card { @apply rounded-lg border p-4 lg:p-6 flex flex-col gap-4 scroll-mt-[calc(112px+env(safe-area-inset-top))] lg:scroll-mt-16; background: var(--surface); border-color: var(--border); }
+  .settings-head { @apply flex flex-col gap-1; }
+  .settings-title { @apply text-[17px] leading-6 lg:text-lg font-semibold; }
+  .no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
   .page-sub { @apply text-[13px] leading-5 lg:text-[15px] lg:leading-6; color: var(--text-muted); }
   .section-title { @apply text-[15px] leading-6 font-semibold; }
   .tap { @apply active:scale-[.98] transition-transform; }
@@ -105,7 +114,7 @@ html { -webkit-tap-highlight-color: transparent; text-size-adjust: 100%; }
   .btn-sm { @apply h-9 px-3 text-sm rounded-[10px]; }
   .input { @apply h-11 rounded-[12px] text-[16px]; }
   textarea.input { @apply h-auto py-2.5 leading-6; }
-  .card { @apply rounded-[16px]; }
+  .card, .settings-card { @apply rounded-[16px]; }
   .label { @apply text-sm; }
 }
 

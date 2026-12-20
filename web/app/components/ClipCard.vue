@@ -42,6 +42,7 @@ function onClick() {
     </div>
     <div class="p-3 flex flex-col gap-2">
       <span v-if="clip.merged" class="chip self-start inline-flex items-center gap-1"><Layers class="size-3" />Gabungan</span>
+      <span v-if="clip.output && clip.output.preset !== 'youtube_shorts'" class="chip self-start">{{ clip.output.platform === 'Custom' ? clip.output.name : `${clip.output.platform} ${clip.output.name}` }}</span>
       <span v-else-if="clip.manual" class="chip self-start">Manual</span>
       <ScoreBadge v-else :score="clip.viral_score" class="self-start" />
       <p class="text-[13px] leading-[18px] font-semibold line-clamp-2">“{{ clip.title || clip.hook }}”</p>

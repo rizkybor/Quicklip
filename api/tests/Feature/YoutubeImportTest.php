@@ -102,6 +102,49 @@ class YoutubeImportTest extends TestCase
         }
     }
 
+    public function test_parses_vidio_links_and_rejects_protected_vidio_pages(): void
+    {
+        $long = 'https://www.vidio.com/watch/9793350-aston-villa-vs-paris-saint-germain-highlight?utm_campaign=x&utm_source=google';
+        $this->assertSame(
+            ['origin' => 'vidio', 'ref' => '9793350', 'url' => 'https://www.vidio.com/watch/9793350-aston-villa-vs-paris-saint-germain-highlight'],
+            ImportController::parseSource($long),
+        );
+        $this->assertSame('9793350', ImportController::parseSource('m.vidio.com/embed/9793350-gol-cantik')['ref']);
+        $this->assertSame('youtube', ImportController::parseSource('https://youtu.be/wEiWY341GI0')['origin']);
+        $this->assertArrayHasKey('error', ImportController::parseSource('https://www.vidio.com/premier/4530/liga-champions'));
+        $this->assertArrayHasKey('error', ImportController::parseSource('https://www.vidio.com/live/205-sctv'));
+        foreach (['https://vidio.com.evil.com/watch/1-a', 'https://www.vidio.com/categories/sports', 'https://www.vidio.com/watch/abc-x'] as $url) {
+            $this->assertNull(ImportController::parseSource($url), $url);
+        }
+    }
+
+    public function test_vidio_import_requires_rights_confirmation_and_credits_vidio(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $url = 'https://www.vidio.com/watch/9793350-gol-indah?utm_source=google';
+
+        $this->postJson('/api/imports', ['url' => $url], $auth)->assertJsonValidationErrors('rights_confirmed');
+        $this->postJson('/api/imports', ['url' => 'https://www.vidio.com/premier/4530/liga'], $auth)
+            ->assertStatus(422)->assertJsonPath('message', 'Video ini dilindungi oleh Vidio (Premier) dan tidak bisa diimpor.');
+        $this->assertSame([], $this->dispatched);
+
+        $id = $this->postJson('/api/imports', ['url' => $url, 'rights_confirmed' => true], $auth)
+            ->assertStatus(202)->assertJsonPath('data.origin', 'vidio')->json('data.id');
+        $this->assertSame([['import', $id]], $this->dispatched);
+        $this->getJson("/api/internal/imports/{$id}", $this->worker())->assertOk()
+            ->assertJsonPath('video.origin', 'vidio')->assertJsonPath('video.source_url', 'https://www.vidio.com/watch/9793350-gol-indah');
+
+        $this->postJson("/api/internal/imports/{$id}/events", [
+            'type' => 'meta', 'title' => 'Gol indah', 'channel_title' => 'Klub Lokal FC', 'duration_sec' => 300,
+        ], $this->worker())->assertOk()->assertJsonPath('ok', true);
+
+        $video = SourceVideo::find($id);
+        $this->assertNotNull($video->rights_confirmed_at);
+        $this->assertTrue($video->isImported());
+        $this->assertSame('Sumber: Klub Lokal FC · Vidio', $video->sourceCredit()['overlay']);
+        $this->assertSame('Sumber video asli: Klub Lokal FC — https://www.vidio.com/watch/9793350-gol-indah', $video->sourceCredit()['line']);
+    }
+
     public function test_imports_video_from_any_channel_without_connected_channel_or_checkbox(): void
     {
         $token = $this->postJson('/api/auth/register', ['name' => 'Budi', 'email' => 'budi@example.com', 'password' => 'rahasia123'])->json('token');
@@ -631,7 +674,8 @@ class YoutubeImportTest extends TestCase
 
         $crop = ['mode' => 'manual', 'x' => 0.2, 'y' => 0.3, 'zoom' => 1.8];
         $this->patchJson("/api/clips/{$id}", ['crop' => $crop], $auth)->assertOk()->assertJsonPath('data.crop.zoom', 1.8);
-        $this->assertEquals($crop, $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.crop'));
+        // Latar default (blur) dari Clip::DEFAULT_CROP ikut terbawa.
+        $this->assertEquals($crop + ['bg' => 'blur'], $this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.crop'));
         $this->assertContains(['render', $id, 'preview'], $this->dispatched);
 
         $this->patchJson("/api/clips/{$id}", ['crop' => ['mode' => 'fit', 'bg' => 'black']], $auth)->assertOk()
@@ -639,6 +683,30 @@ class YoutubeImportTest extends TestCase
         $this->patchJson("/api/clips/{$id}", ['crop' => ['zoom' => 4]], $auth)->assertUnprocessable();
         $this->patchJson("/api/clips/{$id}", ['crop' => ['y' => 1.5]], $auth)->assertUnprocessable();
         $this->patchJson("/api/clips/{$id}", ['crop' => ['bg' => 'pink']], $auth)->assertUnprocessable();
+    }
+
+    public function test_clip_output_can_target_instagram_facebook_or_custom_resolution(): void
+    {
+        $auth = $this->proWorkspaceWithChannel();
+        $videoId = $this->importedVideo($auth);
+        $job = $this->postJson("/api/videos/{$videoId}/process", ['analysis' => 'manual'], $auth)->json('data.id');
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'video_meta', 'proxy_key' => SourceVideo::find($videoId)->storage_key], $this->worker())->assertOk();
+        $this->postJson("/api/internal/jobs/{$job}/events", ['type' => 'completed'], $this->worker())->assertOk();
+        $clip = $this->postJson("/api/videos/{$videoId}/clips", ['start_ms' => 0, 'end_ms' => 5000], $auth)
+            ->assertJsonPath('data.output.preset', 'youtube_shorts')->assertJsonPath('data.output.height', 1920);
+        $id = $clip->json('data.id');
+        $this->assertContains('ig_feed_portrait', array_column($clip->json('data.output_presets'), 'id'));
+
+        $this->patchJson("/api/clips/{$id}", ['output' => ['preset' => 'ig_feed_portrait', 'width' => 99]], $auth)->assertOk()
+            ->assertJsonPath('data.output', ['preset' => 'ig_feed_portrait', 'width' => 1080, 'height' => 1350, 'platform' => 'Instagram', 'name' => 'Feed 4:5']);
+        $this->assertSame(['width' => 1080, 'height' => 1350], collect($this->getJson("/api/internal/clips/{$id}", $this->worker())->json('clip.output'))->only(['width', 'height'])->all());
+
+        $this->patchJson("/api/clips/{$id}", ['output' => ['preset' => 'custom', 'width' => 1280, 'height' => 720]], $auth)->assertOk()
+            ->assertJsonPath('data.output.name', '1280×720');
+        $this->patchJson("/api/clips/{$id}", ['output' => ['preset' => 'custom', 'width' => 1280]], $auth)->assertUnprocessable();
+        $this->patchJson("/api/clips/{$id}", ['output' => ['preset' => 'custom', 'width' => 1281, 'height' => 720]], $auth)->assertUnprocessable();
+        $this->patchJson("/api/clips/{$id}", ['output' => ['preset' => 'custom', 'width' => 3840, 'height' => 240]], $auth)->assertUnprocessable();
+        $this->patchJson("/api/clips/{$id}", ['output' => ['preset' => 'tiktok']], $auth)->assertUnprocessable();
     }
 
     public function test_uploaded_videos_have_no_source_credit(): void

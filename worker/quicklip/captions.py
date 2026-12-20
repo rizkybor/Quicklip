@@ -109,12 +109,13 @@ def render_track(words: list[dict], clip_start: int, clip_end: int, size: tuple[
 def _canvas(W: int, H: int, watermark: bool, credit: str | None = None, channel_mark: str | None = None,
             mark_style: dict | None = None) -> Image.Image:
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    U = min(W, H)  # ukuran teks mengikuti sisi terpendek: proporsi sama di 9:16, 4:5, 1:1, 16:9
     if credit:
         # Kredit pemilik video asli, kiri atas di zona aman (tidak bertabrakan dengan UI Shorts di kanan/bawah).
         d = ImageDraw.Draw(img)
-        f = _font("Inter-Medium.ttf", max(12, int(W * 0.03)))
+        f = _font("Inter-Medium.ttf", max(12, int(U * 0.03)))
         text = credit if len(credit) <= 48 else credit[:47] + "…"
-        pad = int(W * 0.018)
+        pad = int(U * 0.018)
         x, y = int(W * 0.05), int(H * 0.08)
         tw = d.textlength(text, font=f)
         d.rounded_rectangle((x - pad, y - pad // 2, x + tw + pad, y + f.size + pad), radius=pad, fill=(0, 0, 0, 120))
@@ -122,11 +123,11 @@ def _canvas(W: int, H: int, watermark: bool, credit: str | None = None, channel_
     if watermark:
         # FR-RENDER-04: watermark plan Free, di zona aman atas kanan.
         d = ImageDraw.Draw(img)
-        f = _font("PlusJakartaSans-ExtraBold.ttf", int(W * 0.04))
+        f = _font("PlusJakartaSans-ExtraBold.ttf", int(U * 0.04))
         text = "Quicklip"
         tw = d.textlength(text, font=f)
         x, y = W - tw - W * 0.06, H * 0.08
-        d.text((x, y), text, font=f, fill=(255, 255, 255, 170), stroke_width=max(1, int(W * 0.003)), stroke_fill=(0, 0, 0, 120))
+        d.text((x, y), text, font=f, fill=(255, 255, 255, 170), stroke_width=max(1, int(U * 0.003)), stroke_fill=(0, 0, 0, 120))
     if channel_mark:
         _draw_channel_mark(img, channel_mark, mark_style or {}, quicklip_mark=watermark, credit=bool(credit))
     return img
@@ -151,24 +152,26 @@ def mark_box(W: int, H: int, tw: float, th: float, position: str, quicklip_mark:
 
 def _draw_channel_mark(img: Image.Image, text: str, style: dict, quicklip_mark: bool, credit: bool) -> None:
     W, H = img.size
-    size = max(2.0, min(10.0, float(style.get("size", 4))))          # % lebar video
+    U = min(W, H)
+    size = max(2.0, min(10.0, float(style.get("size", 4))))          # % sisi terpendek (= lebar pada 9:16)
     alpha = int(255 * max(10, min(100, int(style.get("opacity", 80)))) / 100)
-    f = _font("PlusJakartaSans-ExtraBold.ttf", max(10, int(W * size / 100)))
+    f = _font("PlusJakartaSans-ExtraBold.ttf", max(10, int(U * size / 100)))
     d = ImageDraw.Draw(img)
     text = text[:40]
     l, t, r, b = d.textbbox((0, 0), text, font=f)
     x, y = mark_box(W, H, r - l, b - t, style.get("position", "top_right"), quicklip_mark, credit)
     d.text((x - l, y - t), text, font=f, fill=(255, 255, 255, alpha),
-           stroke_width=max(1, int(W * 0.003)), stroke_fill=(0, 0, 0, int(alpha * 0.6)))
+           stroke_width=max(1, int(U * 0.003)), stroke_fill=(0, 0, 0, int(alpha * 0.6)))
 
 
 def _draw_chunk(img: Image.Image, chunk: list[dict], active_i, tpl: Template, style: dict, active_color) -> None:
     W, H = img.size
     d = ImageDraw.Draw(img)
-    px = int(W * tpl.size)
+    U = min(W, H)
+    px = int(U * tpl.size)
     font = _font(tpl.font, px)
     big = _font(tpl.font, int(px * 1.08))
-    stroke = int(W * tpl.stroke)
+    stroke = int(U * tpl.stroke)
     texts = [w["w"].upper() if style.get("uppercase") else w["w"] for w in chunk]
     space = d.textlength(" ", font=font)
 

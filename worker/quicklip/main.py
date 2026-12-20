@@ -9,6 +9,7 @@ import redis
 
 from . import config
 from .pipeline import handle_clip_job, handle_render
+from . import llm
 from .translate import handle_translate
 from .importer import handle_import
 from .niche import handle_niche
@@ -28,6 +29,7 @@ def _on_signal(*_):
 def dispatch(fields: dict) -> None:
     payload = json.loads(fields.get("payload", "{}"))
     kind = payload.get("type")
+    llm.set_ai(None)  # pengaturan AI job sebelumnya tidak boleh terbawa
     if kind == "clip_job":
         log.info("clip_job %s", payload["job_id"])
         handle_clip_job(payload["job_id"])

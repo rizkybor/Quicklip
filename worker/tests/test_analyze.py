@@ -68,3 +68,22 @@ def test_crop_box_matches_css_object_position():
     assert crop_box(1280, 720, 0.0)[2] == 0
     w, _, x, _ = crop_box(1280, 720, 1.0)
     assert x + w <= 1280
+
+
+def test_output_size_follows_platform_preset_and_plan_quality():
+    from quicklip.render import output_size
+    assert output_size(None, True, 1920) == (1080, 1920)                                  # default Shorts
+    assert output_size({"width": 1080, "height": 1350}, True, 1920) == (1080, 1350)       # IG feed 4:5
+    assert output_size({"width": 1920, "height": 1080}, True, 1920) == (1920, 1080)       # FB 16:9
+    assert output_size({"width": 2160, "height": 3840}, True, 1920) == (1080, 1920)       # custom 4K → 1080p
+    assert output_size({"width": 1080, "height": 1080}, True, 720) == (720, 720)          # plan Free: 720p
+    assert output_size({"width": 1080, "height": 1920}, False, 1920) == (540, 960)        # preview
+    assert output_size({"width": 1921, "height": 1081}, True, 1920) == (1918, 1080)       # selalu genap
+
+
+def test_square_and_landscape_crop_keep_output_aspect():
+    from quicklip.render import crop_box
+    cw, ch, _, _ = crop_box(1920, 1080, 0.5, aspect=1.0)
+    assert (cw, ch) == (1080, 1080)
+    cw, ch, _, _ = crop_box(1920, 1080, 0.5, aspect=4 / 5)
+    assert cw == 864 and ch == 1080

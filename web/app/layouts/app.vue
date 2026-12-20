@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Film, LayoutGrid, Send, Settings, LogOut, Coins } from 'lucide-vue-next'
+import { LayoutGrid, Send, Settings, LogOut, Coins, UserRound, Info } from 'lucide-vue-next'
 const { user, workspace, logout } = useSession()
 const route = useRoute()
 const nav = [
@@ -19,10 +19,7 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
   <div class="min-h-dvh lg:flex">
     <!-- ── Desktop: sidebar ── -->
     <aside class="hidden lg:flex w-[248px] shrink-0 border-r border-line bg-surface-muted flex-col gap-6 p-4 sticky top-0 h-dvh">
-      <NuxtLink to="/app" class="flex items-center gap-2.5 px-2 pt-1">
-        <span class="size-8 rounded-[10px] bg-accent text-accent-fg grid place-items-center"><Film class="size-4" /></span>
-        <span class="font-extrabold tracking-tight text-lg">Quicklip</span>
-      </NuxtLink>
+      <NuxtLink to="/app" class="px-2 pt-1" aria-label="Quicklip, ke dashboard"><AppLogo :size="32" /></NuxtLink>
       <nav class="flex flex-col gap-0.5" aria-label="Navigasi utama">
         <p class="eyebrow px-3 pb-1.5">Workspace</p>
         <NuxtLink v-for="n in nav" :key="n.to" :to="n.to"
@@ -34,12 +31,15 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
       </nav>
       <div class="mt-auto flex flex-col gap-3">
         <CreditMeter />
-        <div class="flex items-center gap-2.5 px-1">
-          <span class="size-8 rounded-full bg-ink-700 text-ink-100 grid place-items-center text-xs font-bold shrink-0">{{ initials }}</span>
-          <div class="min-w-0 flex-1">
-            <p class="text-[13px] font-semibold truncate">{{ user?.name }}</p>
-            <p class="text-xs text-muted truncate">{{ workspace?.name }} · {{ workspace?.plan.name }}</p>
-          </div>
+        <div class="flex items-center gap-1">
+          <NuxtLink to="/app/profile" class="flex items-center gap-2.5 min-w-0 flex-1 rounded-md p-1 hover:bg-soft transition-colors"
+            :class="route.path === '/app/profile' ? 'bg-soft' : ''" title="Profil">
+            <span class="size-8 rounded-full bg-ink-700 text-ink-100 grid place-items-center text-xs font-bold shrink-0">{{ initials }}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-[13px] font-semibold truncate">{{ user?.name }}</span>
+              <span class="block text-xs text-muted truncate">{{ workspace?.name }} · {{ workspace?.plan.name }}</span>
+            </span>
+          </NuxtLink>
           <button class="btn btn-ghost btn-sm !px-2" aria-label="Keluar" title="Keluar" @click="logout"><LogOut /></button>
         </div>
       </div>
@@ -49,10 +49,7 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
     <header v-if="!immersive" class="lg:hidden sticky top-0 z-30 border-b border-line bg-[color-mix(in_oklab,var(--bg)_86%,transparent)] backdrop-blur-xl"
       style="padding-top: env(safe-area-inset-top)">
       <div class="h-14 px-4 flex items-center gap-3">
-        <NuxtLink to="/app" class="flex items-center gap-2 mr-auto">
-          <span class="size-8 rounded-[10px] bg-accent text-accent-fg grid place-items-center"><Film class="size-4" /></span>
-          <span class="font-extrabold tracking-tight text-[17px]">Quicklip</span>
-        </NuxtLink>
+        <NuxtLink to="/app" class="mr-auto" aria-label="Quicklip, ke dashboard"><AppLogo :size="32" text-class="text-[17px]" /></NuxtLink>
         <NuxtLink to="/app/settings#billing" class="pill tap h-8 px-3 border border-line" aria-label="Sisa kredit">
           <Coins class="size-3.5 text-accent" /><span class="mono">{{ workspace?.credit_balance ?? 0 }}</span>
         </NuxtLink>
@@ -65,6 +62,8 @@ watch(() => route.fullPath, () => { menuOpen.value = false })
           <p class="text-xs text-muted truncate">{{ workspace?.name }} · {{ workspace?.plan.name }}</p>
         </div>
         <div class="px-1 pb-2"><CreditMeter /></div>
+        <NuxtLink to="/app/profile" class="btn btn-ghost justify-start"><UserRound />Profil</NuxtLink>
+        <NuxtLink to="/about" class="btn btn-ghost justify-start"><Info />Tentang Quicklip</NuxtLink>
         <button class="btn btn-ghost justify-start" @click="logout"><LogOut />Keluar</button>
       </div>
     </header>

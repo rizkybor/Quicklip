@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\WorkspaceResource;
+use App\Models\Clip;
 use App\Models\Payment;
 use App\Models\Plan;
 use App\Models\Subscription;
+use App\Models\Workspace;
 use App\Services\CreditService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +30,7 @@ class BillingController extends Controller
     public function checkout(Request $request, CreditService $credits)
     {
         abort_unless(config('quicklip.payment_mock'), 501, 'Payment gateway belum dikonfigurasi.');
+        $this->ensureOwner($request);
         $data = $request->validate(['plan' => ['required', 'in:creator,pro,agency'], 'interval' => ['in:month,year']]);
         $plan = Plan::code($data['plan']);
         $yearly = ($data['interval'] ?? 'month') === 'year';
@@ -48,9 +51,10 @@ class BillingController extends Controller
         return new WorkspaceResource($this->workspace()->fresh('plan'));
     }
 
-    public function topup(CreditService $credits)
+    public function topup(Request $request, CreditService $credits)
     {
         abort_unless(config('quicklip.payment_mock'), 501, 'Payment gateway belum dikonfigurasi.');
+        $this->ensureOwner($request);
         abort_if($this->workspace()->isFree(), 403, 'Top-up kredit tersedia untuk plan berbayar.');
         $cfg = config('quicklip.topup');
 
@@ -65,6 +69,12 @@ class BillingController extends Controller
         $this->settle($payment, $credits);
 
         return new WorkspaceResource($this->workspace()->fresh('plan'));
+    }
+
+    /** Hanya pemilik workspace yang boleh mengubah plan atau membeli kredit. */
+    private function ensureOwner(Request $request): void
+    {
+        abort_unless($request->attributes->get('workspace_role') === 'owner', 403, 'Hanya pemilik workspace yang bisa mengatur pembayaran.');
     }
 
     /** Webhook gateway (idempotent). Mock: {gateway_ref, status}. */
@@ -86,7 +96,7 @@ class BillingController extends Controller
                 return; // sudah diproses: webhook dikirim ulang
             }
             $locked->update(['status' => 'paid', 'paid_at' => now()]);
-            $ws = $locked->workspace_id === $this->workspace()->id ? $this->workspace() : \App\Models\Workspace::find($locked->workspace_id);
+            $ws = $locked->workspace_id === $this->workspace()->id ? $this->workspace() : Workspace::find($locked->workspace_id);
 
             if ($locked->purpose === 'topup') {
                 $credits->topup($ws, config('quicklip.topup.credits'), 'Top-up 100 menit', $locked);
@@ -109,7 +119,7 @@ class BillingController extends Controller
             ]);
             $ws->update(['plan_id' => $plan->id]);
             // Render final lama dibuat dengan aturan plan sebelumnya (watermark/resolusi): render ulang saat dibutuhkan.
-            \App\Models\Clip::where('workspace_id', $ws->id)->update(['final_stale' => true]);
+            Clip::where('workspace_id', $ws->id)->update(['final_stale' => true]);
             $credits->grant($ws, $plan->monthly_credits, "Kredit bulanan plan {$plan->name}", $locked);
         });
     }

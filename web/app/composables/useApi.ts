@@ -9,7 +9,7 @@ export class ApiError extends Error {
 /** Client API Laravel: Bearer token dari cookie, error jadi ApiError dengan pesan Bahasa Indonesia. */
 export function useApi() {
   const config = useRuntimeConfig()
-  const token = useCookie<string | null>('ql_token', { sameSite: 'lax', maxAge: 60 * 60 * 24 * 30 })
+  const token = useCookie<string | null>('ql_token', { sameSite: 'lax', secure: !import.meta.dev, maxAge: 60 * 60 * 24 * 30 })
 
   async function api<T = any>(path: string, opts: FetchOptions<'json'> & { method?: any } = {}): Promise<T> {
     try {

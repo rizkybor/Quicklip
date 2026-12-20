@@ -40,15 +40,16 @@ def _clamp(v, lo: float, hi: float, default: float) -> float:
         return default
 
 
-def crop_box(w: int, h: int, cx: float, cy: float = 0.5, zoom: float = 1.0) -> tuple[int, int, int, int]:
-    """Area sumber yang dipakai mode "isi layar" (portrait penuh 9:16).
+def crop_box(w: int, h: int, cx: float, cy: float = 0.5, zoom: float = 1.0,
+             aspect: float = 9 / 16) -> tuple[int, int, int, int]:
+    """Area sumber yang dipakai mode "isi layar" (memenuhi bingkai keluaran; aspect = lebar/tinggi keluaran).
 
     cx/cy = posisi (0 = kiri/atas, 0,5 = tengah, 1 = kanan/bawah), semantik sama dengan CSS
     object-position di editor. zoom 1–3 memperbesar (area crop mengecil)."""
     z = _clamp(zoom, 1, 3, 1)
-    cw0 = min(w, h * 9 / 16)
+    cw0 = min(w, h * aspect)
     cw = _even(cw0 / z)
-    ch = _even(min(h, cw * 16 / 9))
+    ch = _even(min(h, cw / aspect))
     x = int(_clamp(cx, 0, 1, 0.5) * (w - cw)) // 2 * 2
     y = int(_clamp(cy, 0, 1, 0.5) * (h - ch)) // 2 * 2
     return cw, ch, x, y
@@ -72,7 +73,7 @@ def fit_box(w: int, h: int, W: int, H: int, cx: float, cy: float, zoom: float) -
 
 
 def video_filter(crop: dict, src_w: int, src_h: int, W: int, H: int) -> str:
-    """Filter ffmpeg untuk mengubah video sumber jadi 9:16, berlabel keluaran [v].
+    """Filter ffmpeg untuk mengubah video sumber ke bingkai keluaran W×H, berlabel keluaran [v].
 
     mode "fit": seluruh frame (mis. lapangan sepak bola), latar = versi crop yang di-blur atau hitam.
     mode lain: portrait penuh (crop), bisa digeser (x, y) dan di-zoom."""
@@ -84,15 +85,38 @@ def video_filter(crop: dict, src_w: int, src_h: int, W: int, H: int) -> str:
             return f"[0:v]{fg},fps=30,setsar=1[v]"
         if crop.get("bg") == "black":
             return f"[0:v]{fg},pad={W}:{H}:0:{top}:black,fps=30,setsar=1[v]"
-        bw, bh, bx, by = crop_box(src_w, src_h, cx)
+        bw, bh, bx, by = crop_box(src_w, src_h, cx, aspect=W / H)
         return (
             f"[0:v]split=2[bgsrc][fgsrc];"
             f"[bgsrc]crop={bw}:{bh}:{bx}:{by},scale={W // 4}:{H // 4},gblur=sigma=12,scale={W}:{H},eq=brightness=-0.12[bg];"
             f"[fgsrc]{fg}[fg];"
             f"[bg][fg]overlay=0:{top},fps=30,setsar=1[v]"
         )
-    cw, ch, x, y = crop_box(src_w, src_h, cx, cy, zoom)
+    cw, ch, x, y = crop_box(src_w, src_h, cx, cy, zoom, aspect=W / H)
     return f"[0:v]crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,fps=30,setsar=1[v]"
+
+
+# Bingkai default clip baru: seluruh frame di tengah, latar blur.
+DEFAULT_CROP = {"mode": "fit", "x": 0.5, "y": 0.5, "zoom": 1, "bg": "blur"}
+
+# Format keluaran per platform. Plan menentukan kualitas maksimum (sisi terpendek), bukan rasio.
+OUTPUT_DEFAULT = (1080, 1920)
+
+
+def output_size(output: dict | None, final: bool, max_height: int) -> tuple[int, int]:
+    """Resolusi render: ukuran target clip (preset/custom), diperkecil sesuai plan untuk final
+    (sisi terpendek maks 1080 / 720 untuk plan Free) dan ke sisi terpanjang 960 untuk preview."""
+    try:
+        w, h = int(output["width"]), int(output["height"])  # type: ignore[index]
+    except (TypeError, KeyError, ValueError):
+        w, h = OUTPUT_DEFAULT
+    w, h = max(240, min(3840, w)), max(240, min(3840, h))
+    if final:
+        cap = 1080 if max_height >= 1920 else 720
+        k = min(1.0, cap / min(w, h))
+    else:
+        k = min(1.0, 960 / max(w, h))
+    return _even(w * k), _even(h * k)
 
 
 def audio_mix(duration: float, has_source_audio: bool, source_volume: int = 100,
@@ -192,7 +216,7 @@ def _mix_with_dub(duration: float, has_source_audio: bool, sv: float, music: dic
     return ";".join(parts) + ";" + "".join(labels) + f"amix=inputs={len(labels)}:duration=longest:normalize=0[a]", "[a]"
 
 
-def render_clip(src: Path, out: Path, start_ms: int, end_ms: int, words: list[dict], *, height: int,
+def render_clip(src: Path, out: Path, start_ms: int, end_ms: int, words: list[dict], *, size: tuple[int, int],
                 template: str, style: dict, crop: dict, watermark: bool, brand: dict | None,
                 preview: bool, credit: str | None = None, channel_mark: str | None = None,
                 mark_style: dict | None = None, music: dict | None = None, music_path: Path | None = None,
@@ -207,7 +231,7 @@ def render_clip(src: Path, out: Path, start_ms: int, end_ms: int, words: list[di
             words = remap_words(words, segments)
             start_ms, end_ms = 0, sum(s["end_ms"] - s["start_ms"] for s in segments)
         info = ffmpeg.probe(src)
-        W, H = (height * 9 // 16) // 2 * 2, height
+        W, H = size
         duration = (end_ms - start_ms) / 1000
         concat = render_track(words, start_ms, end_ms, (W, H), work / "cap", template, style, watermark, brand, credit, channel_mark, mark_style)
         out.parent.mkdir(parents=True, exist_ok=True)

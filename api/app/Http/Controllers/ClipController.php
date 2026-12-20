@@ -44,7 +44,6 @@ class ClipController extends Controller
 
         $ws = $this->workspace();
         $lastJob = $video->jobs()->latest()->first();
-        $sports = ($lastJob?->settings['content_type'] ?? null) === 'sports';
         $words = collect($video->transcript?->words ?? [])
             ->filter(fn ($w) => $w['s'] >= $data['start_ms'] && $w['e'] <= $data['end_ms'])->pluck('w');
 
@@ -66,8 +65,8 @@ class ClipController extends Controller
             'title_options' => [],
             'caption_template' => $lastJob?->settings['caption_template'] ?? $ws->brandKit?->caption_template ?? 'bold_pop',
             'caption_style' => ['position' => 'bottom', 'uppercase' => false, 'emoji' => false],
-            'crop' => $sports ? ['mode' => 'fit', 'x' => 0.5] : ['mode' => 'center', 'x' => 0.5],
-            'source_credit' => $video->origin === 'youtube',
+            'crop' => Clip::DEFAULT_CROP,
+            'source_credit' => $video->isImported(),
             'channel_watermark' => $ws->watermark_text && $ws->watermark_default,
             'quality' => [],
             'status' => 'candidate',
@@ -116,6 +115,10 @@ class ClipController extends Controller
             'crop.y' => ['sometimes', 'numeric', 'between:0,1'],
             'crop.zoom' => ['sometimes', 'numeric', 'between:1,3'],
             'crop.bg' => ['sometimes', 'in:blur,black'],
+            'output' => ['sometimes', 'array'],
+            'output.preset' => ['required_with:output', Rule::in([...collect(config('quicklip.output_presets'))->pluck('id'), 'custom'])],
+            'output.width' => ['exclude_unless:output.preset,custom', 'required', 'integer', 'between:240,3840', 'multiple_of:2'],
+            'output.height' => ['exclude_unless:output.preset,custom', 'required', 'integer', 'between:240,3840', 'multiple_of:2'],
             'title' => ['sometimes', 'nullable', 'string', 'max:100'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'hashtags' => ['sometimes', 'array', 'max:15'],
@@ -130,6 +133,13 @@ class ClipController extends Controller
         ], [
             'music_track_id.exists' => 'Backsound tidak ditemukan di pustaka workspace ini.',
         ]);
+        if (isset($data['output'])) {
+            $data['output'] = $data['output']['preset'] === 'custom'
+                ? ['preset' => 'custom', 'width' => (int) $data['output']['width'], 'height' => (int) $data['output']['height']]
+                : ['preset' => $data['output']['preset']];
+            abort_if($data['output']['preset'] === 'custom' && max($data['output']['width'], $data['output']['height']) / min($data['output']['width'], $data['output']['height']) > 3,
+                422, 'Rasio custom maksimal 3:1.');
+        }
         if (array_key_exists('description', $data)) {
             $data['description'] = $clip->video->withCredit($data['description']);
             // Kreator mengubah deskripsi sendiri: hasil otomatis yang masih diproses tidak lagi menimpanya.
@@ -171,20 +181,22 @@ class ClipController extends Controller
             $data['caption_language'] = 'source'; // dubbing dimatikan → caption kembali ke ucapan asli
         }
 
-        $visual = array_intersect_key($data, array_flip(['dub_enabled', 'dub_offset_ms', 'dub_source_volume', 'start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms']));
+        $visual = array_intersect_key($data, array_flip(['dub_enabled', 'dub_offset_ms', 'dub_source_volume', 'start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'output']));
         if (($data['caption_language'] ?? null) === 'id' && empty($clip->translated_words)) {
             abort(409, 'Terjemahan belum ada. Klik "Terjemahkan" dulu.');
         }
         $clip->fill($data);
         $visualChanged = $visual && $clip->isDirty(array_keys($visual));
         $clip->edited = $clip->edited || $clip->isDirty();
+        // Preview yang masih antre akan membaca pengaturan terbaru saat dikerjakan: tidak perlu antre lagi.
+        $alreadyQueued = $clip->getOriginal('render_status') === 'queued';
         if ($visualChanged) {
             $clip->final_stale = true;
             $clip->render_status = 'queued';
         }
         $clip->save();
 
-        if ($visualChanged) {
+        if ($visualChanged && ! $alreadyQueued) {
             $pipeline->dispatchRender($clip, 'preview');
         }
 
@@ -405,7 +417,8 @@ class ClipController extends Controller
             'caption_language' => $translated ? $first->caption_language : 'source',
             'translated_words' => $translated,
             'translation_status' => $translated ? 'done' : null,
-            'crop' => $first->crop ?? ['mode' => 'center', 'x' => 0.5],
+            'crop' => $first->crop ?? Clip::DEFAULT_CROP,
+            'output' => $first->output,
             'source_credit' => $first->source_credit,
             'channel_watermark' => $first->channel_watermark,
             'music_track_id' => $first->music_track_id,

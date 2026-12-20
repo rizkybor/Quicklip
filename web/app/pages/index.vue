@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Film, ArrowRight, Check } from 'lucide-vue-next'
+import { ArrowRight, Check } from 'lucide-vue-next'
 
 useSeoMeta({
   title: 'Quicklip: podcast 60 menit jadi 10 YouTube Shorts',
@@ -17,7 +17,7 @@ const faqs = [
   { q: 'Video apa yang paling cocok?', a: 'Podcast, webinar, talkshow, dan livestream dengan obrolan yang padat. Video musik atau tanpa ucapan belum didukung karena pemilihan momen berbasis transkrip.' },
   { q: 'Bagaimana kredit dihitung?', a: '1 kredit = 1 menit video sumber yang dianalisis. Video 45 menit memakai 45 kredit, berapa pun jumlah clip yang dihasilkan. Edit, render ulang, dan download tidak memotong kredit. Kalau proses gagal, kredit kembali otomatis.' },
   { q: 'Apakah aman untuk monetisasi YouTube?', a: 'Quicklip sengaja membatasi 5 Shorts per channel per hari secara default, menolak judul clickbait generik, dan mendorong kamu merapikan setiap clip sebelum publish. Tetap pastikan kamu punya hak atas konten sumbernya.' },
-  { q: 'Bisa memotong video orang lain?', a: 'Bisa. Tempel link YouTube publik mana pun. Nama channel pemilik dan link aslinya otomatis dicantumkan di setiap clip, tapi izin pakai tetap tanggung jawabmu.' },
+  { q: 'Bisa memotong video orang lain?', a: 'Bisa. Tempel link YouTube publik atau video Vidio gratis. Nama pemilik dan link aslinya otomatis dicantumkan di setiap clip, tapi izin pakai tetap tanggung jawabmu.' },
   { q: 'Bayarnya pakai apa?', a: 'Rupiah, lewat QRIS, virtual account, e-wallet, atau kartu kredit. Tahunan hemat 20%.' },
 ]
 
@@ -39,12 +39,9 @@ const demoWords = ['Gaji', 'pertama', 'gue', 'langsung', 'masuk', 'reksa', 'dana
 <template>
   <div>
     <header class="max-w-[1200px] mx-auto px-6 h-16 flex items-center gap-6">
-      <NuxtLink to="/" class="flex items-center gap-2">
-        <span class="size-7 rounded-md bg-accent text-accent-fg grid place-items-center"><Film class="size-4" /></span>
-        <span class="font-extrabold tracking-tight text-lg">Quicklip</span>
-      </NuxtLink>
+      <NuxtLink to="/" aria-label="Quicklip, ke beranda"><AppLogo :size="30" /></NuxtLink>
       <nav class="hidden md:flex gap-5 text-sm text-muted ml-4">
-        <a href="#cara-kerja" class="hover:text-fg">Cara kerja</a><a href="#harga" class="hover:text-fg">Harga</a><a href="#faq" class="hover:text-fg">FAQ</a>
+        <a href="#cara-kerja" class="hover:text-fg">Cara kerja</a><a href="#harga" class="hover:text-fg">Harga</a><a href="#faq" class="hover:text-fg">FAQ</a><NuxtLink to="/about" class="hover:text-fg">Tentang</NuxtLink>
       </nav>
       <div class="ml-auto flex gap-2">
         <template v-if="token"><NuxtLink to="/app" class="btn btn-primary btn-sm">Buka dashboard</NuxtLink></template>
@@ -165,7 +162,8 @@ const demoWords = ['Gaji', 'pertama', 'gue', 'langsung', 'masuk', 'reksa', 'dana
 
     <footer class="border-t border-line">
       <div class="max-w-[1200px] mx-auto px-6 py-8 flex justify-between hint text-xs">
-        <span>© 2026 Quicklip</span><span>Dibuat di Indonesia</span>
+        <span class="flex items-center gap-2"><AppLogo :size="18" :wordmark="false" />© 2026 Quicklip</span>
+        <span class="flex gap-4"><NuxtLink to="/about" class="hover:text-fg">Tentang Quicklip</NuxtLink><span>Dibuat di Indonesia</span></span>
       </div>
     </footer>
   </div>

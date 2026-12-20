@@ -31,7 +31,7 @@ def test_rendered_clip_carries_the_dub_over_a_quiet_original(tmp_path):
         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(src))
     _ff("-f", "lavfi", "-i", "sine=frequency=880:duration=2", "-c:a", "aac", str(rec))
     out = tmp_path / "out.mp4"
-    render_clip(src, out, 1000, 7000, [], height=640, template="clean", style={}, crop={"mode": "fit"},
+    render_clip(src, out, 1000, 7000, [], size=(360, 640), template="clean", style={}, crop={"mode": "fit"},
                 watermark=False, brand=None, preview=True, dub={"offset_ms": 3000, "source_volume": 10}, dub_path=rec)
     assert abs(ffmpeg.probe(out)["duration"] - 6.0) < 0.15
     before, during = _mean_db(out, 0.5, 2), _mean_db(out, 3.3, 1.4)

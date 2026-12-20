@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AiSettingsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\ChannelController;
@@ -9,6 +10,7 @@ use App\Http\Controllers\ImportController;
 use App\Http\Controllers\Internal\ImportWorkerController;
 use App\Http\Controllers\Internal\WorkerController;
 use App\Http\Controllers\MusicController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PublicationController;
 use App\Http\Controllers\UploadController;
 use App\Http\Controllers\VideoController;
@@ -29,11 +31,20 @@ Route::post('/billing/webhook/mock', [BillingController::class, 'webhook'])->mid
 Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::get('/profile', [ProfileController::class, 'show']);
+    Route::patch('/profile', [ProfileController::class, 'update'])->middleware('throttle:10,1');
+    Route::put('/profile/password', [ProfileController::class, 'password'])->middleware('throttle:6,1');
+    Route::delete('/profile/sessions', [ProfileController::class, 'destroyOtherSessions']);
+    Route::delete('/profile/sessions/{session}', [ProfileController::class, 'destroySession']);
 
     Route::get('/workspace', [WorkspaceController::class, 'show']);
+    Route::get('/workspace/ai', [AiSettingsController::class, 'show']);
+    Route::put('/workspace/ai', [AiSettingsController::class, 'update'])->middleware('throttle:20,1');
+    Route::delete('/workspace/ai', [AiSettingsController::class, 'destroy']);
+    Route::post('/workspace/ai/test', [AiSettingsController::class, 'test'])->middleware('throttle:10,1');
     Route::patch('/workspace', [WorkspaceController::class, 'update']);
 
-    Route::post('/uploads', [UploadController::class, 'init']);
+    Route::post('/uploads', [UploadController::class, 'init'])->middleware('throttle:30,60');
     Route::post('/uploads/{video}/chunks', [UploadController::class, 'chunk']);
     Route::post('/uploads/{video}/complete', [UploadController::class, 'complete']);
     Route::post('/imports', [ImportController::class, 'store'])->middleware('throttle:20,60');
@@ -49,12 +60,12 @@ Route::middleware(['auth:sanctum', ResolveWorkspace::class, 'throttle:240,1'])->
     Route::get('/jobs/{job}', [VideoController::class, 'job']);
 
     Route::get('/clips/{clip}', [ClipController::class, 'show'])->name('clips.show');
-    Route::patch('/clips/{clip}', [ClipController::class, 'update'])->name('clips.update');
+    Route::patch('/clips/{clip}', [ClipController::class, 'update'])->name('clips.update')->middleware('throttle:60,1');
     Route::delete('/clips/{clip}', [ClipController::class, 'destroy']);
     Route::get('/music', [MusicController::class, 'index']);
     Route::post('/music', [MusicController::class, 'store'])->middleware('throttle:30,60');
     Route::delete('/music/{music}', [MusicController::class, 'destroy']);
-    Route::post('/clips/{clip}/render', [ClipController::class, 'render']);
+    Route::post('/clips/{clip}/render', [ClipController::class, 'render'])->middleware('throttle:30,1');
     Route::post('/videos/{video}/niche', [VideoController::class, 'niche'])->name('videos.niche')->middleware('throttle:20,60');
     Route::get('/description-templates', [DescriptionTemplateController::class, 'index']);
     Route::put('/description-templates', [DescriptionTemplateController::class, 'update']);

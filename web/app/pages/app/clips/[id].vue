@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio } from 'lucide-vue-next'
+import { ArrowLeft, Pause, Play, Download, Send, FileText, Check, AlertTriangle, Undo2, Languages, Music, Upload, Layers, ArrowUp, ArrowDown, Trash2, Sparkles, Captions, Mic, Crop, Stamp, Youtube, FileAudio, MonitorSmartphone, ArrowLeftRight } from 'lucide-vue-next'
 
 definePageMeta({ layout: 'app', middleware: 'auth' })
 const route = useRoute()
@@ -30,7 +30,7 @@ let raf = 0
 useHead(() => ({ title: `${clip.value?.title || 'Editor clip'} · Quicklip` }))
 
 // ───────── data ─────────
-const EDITABLE = ['start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags'] as const
+const EDITABLE = ['start_ms', 'end_ms', 'segments', 'caption_template', 'caption_style', 'caption_overrides', 'caption_language', 'crop', 'source_credit', 'channel_watermark', 'music_track_id', 'music_volume', 'source_volume', 'music_offset_ms', 'title', 'description', 'hashtags', 'output'] as const
 
 function resetDraft(c: any) {
   for (const k of EDITABLE) draft[k] = JSON.parse(JSON.stringify(c[k] ?? (k === 'caption_overrides' ? {} : null)))
@@ -105,35 +105,36 @@ const fitMode = computed(() => draft.crop?.mode === 'fit')
 // Rumus sama dengan render.py (crop_box / fit_box): elemen video berukuran EW×EH (satuan lebar layar),
 // digeser oleh x/y seperti CSS object-position, diperbesar oleh zoom 1–3.
 const srcAspect = ref(16 / 9)
-const SCREEN_H = 16 / 9 // tinggi layar dalam satuan lebar layar
+// tinggi bingkai keluaran dalam satuan lebarnya (9:16 → 1,78; 4:5 → 1,25; 16:9 → 0,56)
+const screenH = computed(() => (draft.output?.height || 1920) / (draft.output?.width || 1080))
 const view = computed(() => ({
   x: draft.crop?.x ?? 0.5, y: draft.crop?.y ?? 0.5, zoom: draft.crop?.zoom ?? 1, bg: draft.crop?.bg ?? 'blur',
 }))
 const box = computed(() => {
   const a = srcAspect.value, z = view.value.zoom
-  const ew = fitMode.value ? z : z * Math.max(1, a * SCREEN_H)
+  const ew = fitMode.value ? z : z * Math.max(1, a * screenH.value)
   return { ew, eh: ew / a }
 })
 const videoStyle = computed(() => {
   const { ew, eh } = box.value
   return {
-    width: `${ew * 100}%`, height: `${(eh / SCREEN_H) * 100}%`,
-    left: `${view.value.x * (1 - ew) * 100}%`, top: `${(view.value.y * (SCREEN_H - eh) / SCREEN_H) * 100}%`,
+    width: `${ew * 100}%`, height: `${(eh / screenH.value) * 100}%`,
+    left: `${view.value.x * (1 - ew) * 100}%`, top: `${(view.value.y * (screenH.value - eh) / screenH.value) * 100}%`,
   }
 })
-const fitBand = computed(() => fitMode.value && box.value.eh < SCREEN_H - 0.001) // ada ruang latar
+const fitBand = computed(() => fitMode.value && box.value.eh < screenH.value - 0.001) // ada ruang latar
 const canPanX = computed(() => box.value.ew > 1.001)
-const canPanY = computed(() => Math.abs(SCREEN_H - box.value.eh) > 0.001)
+const canPanY = computed(() => Math.abs(screenH.value - box.value.eh) > 0.001)
 function setView(patch: Record<string, any>) {
   const mode = patch.mode ?? (fitMode.value ? 'fit' : 'manual')
   draft.crop = { ...draft.crop, ...patch, mode }
 }
 function setFrameMode(mode: 'fill' | 'fit') {
-  setView({ mode: mode === 'fit' ? 'fit' : 'manual', zoom: 1, y: 0.5 })
+  setView({ mode: mode === 'fit' ? 'fit' : 'manual', zoom: 1, y: 0.5, ...(mode === 'fit' && !draft.crop?.bg ? { bg: 'blur' } : {}) })
 }
 function resetView() { setView({ x: 0.5, y: 0.5, zoom: 1 }) }
 const frameSummary = computed(() => {
-  const parts = [fitMode.value ? 'Seluruh frame' : 'Portrait penuh']
+  const parts = [fitMode.value ? 'Seluruh frame' : FRAME_MODES.value[1]!.l]
   if (view.value.zoom > 1.001) parts.push(`zoom ${Math.round(view.value.zoom * 100)}%`)
   if (fitMode.value && fitBand.value) parts.push(view.value.bg === 'black' ? 'latar hitam' : 'latar blur')
   return parts.join(' · ')
@@ -155,7 +156,7 @@ function onPointerMove(e: PointerEvent) {
   const clamp = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000
   const patch: Record<string, number> = {}
   if (canPanX.value) patch.x = clamp(drag.x + dx / (1 - ew))
-  if (canPanY.value) patch.y = clamp(drag.y + dy / (SCREEN_H - eh))
+  if (canPanY.value) patch.y = clamp(drag.y + dy / (screenH.value - eh))
   if (Object.keys(patch).length) setView(patch)
 }
 function onPointerUp() {
@@ -178,6 +179,7 @@ const dirty = computed(() => {
     || draft.caption_template !== clip.value.caption_template
     || JSON.stringify(draft.caption_style) !== JSON.stringify(clip.value.caption_style)
     || stable(draft.crop) !== stable(clip.value.crop)
+    || outKey(draft.output) !== outKey(clip.value.output)
     || !!draft.source_credit !== !!clip.value.source_credit
     || draft.caption_language !== clip.value.caption_language
     || (draft.music_track_id ?? null) !== (clip.value.music_track_id ?? null)
@@ -207,6 +209,7 @@ async function save(silent = false) {
       start_ms: draft.start_ms, end_ms: draft.end_ms, caption_template: draft.caption_template,
       caption_style: draft.caption_style, crop: draft.crop, source_credit: !!draft.source_credit, caption_language: draft.caption_language, music_track_id: draft.music_track_id || null, music_volume: draft.music_volume, source_volume: draft.source_volume, music_offset_ms: draft.music_offset_ms, channel_watermark: !!draft.channel_watermark, title: draft.title || null,
       description: draft.description || null, hashtags: parseTags(draft.hashtagsText),
+      output: draft.output?.preset === 'custom' ? { preset: 'custom', width: draft.output.width, height: draft.output.height } : { preset: draft.output?.preset ?? 'youtube_shorts' },
     }
     if (Object.keys(draft.caption_overrides).length) body.caption_overrides = draft.caption_overrides
     if (merged.value) { body.segments = draft.segments; delete body.start_ms; delete body.end_ms }
@@ -405,7 +408,50 @@ function syncDub() {
 watch([clipNow, playing, () => draft.dub_enabled, () => draft.dub_offset_ms, () => draft.dub_source_volume, () => draft.source_volume], syncDub)
 onMounted(() => { if (clip.value?.dub?.status === 'processing') pollDub() })
 
-const FRAME_MODES = [{ k: 'fill', l: 'Portrait penuh' }, { k: 'fit', l: 'Seluruh frame' }] as const
+// ───────── format output (platform) ─────────
+const PLATFORMS = ['YouTube', 'Instagram', 'Facebook', 'Custom'] as const
+const presets = computed<any[]>(() => clip.value?.output_presets ?? [])
+const platform = ref<string>('YouTube')
+const outKey = (o: any) => o ? `${o.preset}:${o.preset === 'custom' ? `${o.width}x${o.height}` : ''}` : ''
+function ratioLabel(w: number, h: number) {
+  const g = (a: number, b: number): number => (b ? g(b, a % b) : a)
+  const d = g(w, h), rw = w / d, rh = h / d
+  return rw <= 32 && rh <= 32 ? `${rw}:${rh}` : (w / h).toFixed(2)
+}
+function pickPreset(p: any) { draft.output = { preset: p.id, width: p.width, height: p.height, platform: p.platform, name: p.name } }
+const custom = reactive({ width: 1080, height: 1920 })
+watch(() => clip.value?.output, o => {
+  if (!o) return
+  platform.value = o.platform
+  if (o.preset === 'custom') Object.assign(custom, { width: o.width, height: o.height })
+}, { immediate: true })
+function applyCustom() {
+  const even = (v: number) => Math.max(240, Math.min(3840, Math.round((+v || 0) / 2) * 2))
+  custom.width = even(custom.width); custom.height = even(custom.height)
+  draft.output = { preset: 'custom', width: custom.width, height: custom.height, platform: 'Custom', name: `${custom.width}×${custom.height}` }
+}
+function customRatio(w: number, h: number) { custom.width = w; custom.height = h; applyCustom() }
+function selectPlatform(p: string) {
+  platform.value = p
+  if (p === 'Custom') { if (draft.output?.preset !== 'custom') { custom.width = draft.output?.width ?? 1080; custom.height = draft.output?.height ?? 1920 } }
+  else if (draft.output?.platform !== p) { const first = presets.value.find(x => x.platform === p); if (first) pickPreset(first) }
+}
+const customInvalid = computed(() => {
+  const r = Math.max(custom.width, custom.height) / Math.min(custom.width, custom.height)
+  return r > 3 ? 'Rasio maksimal 3:1.' : ''
+})
+const outputSummary = computed(() => {
+  const o = draft.output
+  return o ? `${o.platform === 'Custom' ? 'Custom' : `${o.platform} ${o.name}`} · ${o.width}×${o.height} (${ratioLabel(o.width, o.height)})` : ''
+})
+const stageStyle = computed(() => {
+  const w = draft.output?.width || 1080, h = draft.output?.height || 1920
+  return { aspectRatio: `${w} / ${h}`, width: `min(100%, calc(var(--stage-max-h) * ${(w / h).toFixed(4)}))`, '--stage-w': '100cqmin' }
+})
+const isStory = computed(() => /story/i.test(draft.output?.preset || ''))
+
+const portrait = computed(() => (draft.output?.height ?? 1920) > (draft.output?.width ?? 1080))
+const FRAME_MODES = computed(() => [{ k: 'fit' as const, l: 'Seluruh frame' }, { k: 'fill' as const, l: portrait.value ? 'Portrait penuh' : 'Isi penuh' }])
 function posLabel(v: number, lo: string, hi: string) {
   return Math.abs(v - 0.5) < 0.02 ? 'Tengah' : v < 0.5 ? `${lo} ${Math.round((0.5 - v) * 200)}%` : `${hi} ${Math.round((v - 0.5) * 200)}%`
 }
@@ -573,8 +619,8 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
 
       <!-- preview -->
       <section class="order-1 lg:order-none bg-canvas flex flex-col min-h-0 items-center justify-center gap-4 p-4 lg:p-6">
-        <div ref="stage" class="relative h-[min(58dvh,560px)] lg:h-full max-h-[640px] aspect-[9/16] rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:inline-size]"
-          style="--stage-w: 100cqw">
+        <div ref="stage" class="relative rounded-lg overflow-hidden bg-ink-950 border border-line [container-type:size] [--stage-max-h:min(58dvh,560px)] lg:[--stage-max-h:min(640px,calc(100dvh-260px))]"
+          :style="stageStyle">
           <!-- mode "fit": seluruh frame di tengah, latar blur (perkiraan; hasil render memakai video asli yang di-blur) -->
           <div v-if="fitBand && view.bg === 'black'" class="absolute inset-0 bg-black" />
           <img v-else-if="fitBand && clip.thumbnail_url" :src="clip.thumbnail_url" alt="" aria-hidden="true"
@@ -756,6 +802,44 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
           </div>
         </EditorSection>
 
+        <EditorSection id="output" title="Format output" :icon="MonitorSmartphone" :summary="outputSummary">
+          <div class="grid grid-cols-4 gap-1 rounded-md bg-soft p-1" role="tablist" aria-label="Platform">
+            <button v-for="p in PLATFORMS" :key="p" role="tab" :aria-selected="platform === p"
+              class="h-8 rounded text-[12px] font-semibold" :class="platform === p ? 'bg-surface shadow-sm' : 'text-muted hover:text-[var(--text)]'"
+              @click="selectPlatform(p)">{{ p }}</button>
+          </div>
+          <div v-if="platform !== 'Custom'" class="grid grid-cols-4 gap-1.5">
+            <button v-for="p in presets.filter(x => x.platform === platform)" :key="p.id"
+              class="rounded-md border px-1 py-2 flex flex-col items-center gap-1 text-[11.5px] leading-4 font-semibold text-center"
+              :class="draft.output?.preset === p.id ? 'border-accent bg-accent-soft' : 'border-line-strong hover:border-muted'"
+              :aria-pressed="draft.output?.preset === p.id" @click="pickPreset(p)">
+              <span class="h-8 grid place-items-center" aria-hidden="true">
+                <span class="block rounded-[3px] border border-current bg-current/40"
+                  :style="{ width: `${Math.round(32 * Math.min(1, p.width / p.height))}px`, height: `${Math.round(32 * Math.min(1, p.height / p.width))}px` }" /></span>
+              <span>{{ p.name }}</span>
+              <span class="mono text-[10px] text-muted font-normal">{{ ratioLabel(p.width, p.height) }}</span>
+            </button>
+          </div>
+          <template v-else>
+            <div class="flex items-end gap-2">
+              <label class="field flex-1"><span class="label">Lebar (px)</span>
+                <input v-model.number="custom.width" type="number" min="240" max="3840" step="2" class="input mono" @change="applyCustom"></label>
+              <button class="btn btn-ghost btn-sm !px-2 mb-1" aria-label="Tukar lebar dan tinggi" title="Tukar"
+                @click="customRatio(custom.height, custom.width)"><ArrowLeftRight class="size-4" /></button>
+              <label class="field flex-1"><span class="label">Tinggi (px)</span>
+                <input v-model.number="custom.height" type="number" min="240" max="3840" step="2" class="input mono" @change="applyCustom"></label>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button v-for="r in [[1080, 1920], [1080, 1350], [1080, 1080], [1920, 1080], [1440, 1080]]" :key="r.join()" class="chip hover:border-muted"
+                @click="customRatio(r[0]!, r[1]!)">{{ ratioLabel(r[0]!, r[1]!) }}</button>
+            </div>
+            <p v-if="customInvalid" class="text-xs text-danger" role="alert">{{ customInvalid }}</p>
+          </template>
+          <p class="hint text-xs">Kualitas final mengikuti plan{{ workspace?.plan.features.watermark ? ' (Free: 720p)' : ' (maks 1080p)' }}. Preview dirender ulang setelah disimpan.</p>
+          <p v-if="isStory" class="hint text-xs">Story: area ±14% atas dan ±20% bawah tertutup tombol aplikasi; caption posisi Tengah paling aman.</p>
+          <p v-else-if="draft.output && draft.output.width > draft.output.height" class="hint text-xs">Format mendatar: cocok untuk feed/video Facebook, bukan Shorts/Reels.</p>
+        </EditorSection>
+
         <EditorSection id="frame" title="Tampilan video" :icon="Crop" :summary="frameSummary">
           <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Bingkai video">
             <button v-for="m in FRAME_MODES" :key="m.k" role="radio" :aria-checked="(fitMode ? 'fit' : 'fill') === m.k"
@@ -766,10 +850,10 @@ const lowConf = computed(() => clipWords.value.filter(w => w.c < 0.65 && !draft.
                 <span v-if="m.k === 'fill'" class="absolute inset-0 bg-current opacity-60" />
                 <template v-else><span class="absolute inset-0 bg-current opacity-15" /><span class="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[32%] bg-current opacity-60" /></template>
               </span>
-              {{ m.l }}
+              {{ m.l }}<span v-if="m.k === 'fit'" class="text-[10px] font-normal text-muted -mt-1">default</span>
             </button>
           </div>
-          <p class="hint text-xs">{{ fitMode ? 'Seluruh frame terlihat (cocok untuk pertandingan). Zoom untuk memperbesar area penting.' : 'Video memenuhi layar 9:16. Geser untuk memusatkan pembicara atau objek.' }}</p>
+          <p class="hint text-xs">{{ fitMode ? 'Seluruh frame terlihat (cocok untuk pertandingan). Zoom untuk memperbesar area penting.' : `Video memenuhi bingkai ${ratioLabel(draft.output?.width ?? 1080, draft.output?.height ?? 1920)}. Geser untuk memusatkan pembicara atau objek.` }}</p>
 
           <label class="field"><span class="label flex justify-between">Zoom <span class="mono text-muted">{{ Math.round(view.zoom * 100) }}%</span></span>
             <input type="range" min="1" max="3" step="0.05" class="accent-[var(--accent)]" :value="view.zoom"

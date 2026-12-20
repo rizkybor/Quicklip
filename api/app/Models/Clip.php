@@ -20,6 +20,27 @@ class Clip extends Model
 
     public const TEMPLATES = ['bold_pop', 'clean', 'karaoke', 'highlight', 'minimal'];
 
+    /** Bingkai default clip baru: seluruh frame di tengah dengan latar blur (9:16). */
+    public const DEFAULT_CROP = ['mode' => 'fit', 'x' => 0.5, 'y' => 0.5, 'zoom' => 1, 'bg' => 'blur'];
+
+    /**
+     * Format keluaran yang dipakai render: preset platform atau ukuran custom. Default YouTube Shorts.
+     *
+     * @return array{preset: string, width: int, height: int, platform: string, name: string}
+     */
+    public function outputFormat(): array
+    {
+        $presets = collect(config('quicklip.output_presets'))->keyBy('id');
+        $preset = $this->output['preset'] ?? 'youtube_shorts';
+        if ($preset === 'custom' && isset($this->output['width'], $this->output['height'])) {
+            return ['preset' => 'custom', 'width' => (int) $this->output['width'], 'height' => (int) $this->output['height'],
+                'platform' => 'Custom', 'name' => $this->output['width'].'×'.$this->output['height']];
+        }
+        $p = $presets->get($preset) ?? $presets->get('youtube_shorts');
+
+        return ['preset' => $p['id'], 'width' => $p['width'], 'height' => $p['height'], 'platform' => $p['platform'], 'name' => $p['name']];
+    }
+
     protected $guarded = [];
 
     protected function casts(): array
@@ -37,6 +58,7 @@ class Clip extends Model
             'dub_words' => 'array',
             'dub_translated_words' => 'array',
             'crop' => 'array',
+            'output' => 'array',
             'quality' => 'array',
             'standalone_context' => 'boolean',
             'edited' => 'boolean',

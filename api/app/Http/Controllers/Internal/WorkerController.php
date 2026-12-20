@@ -29,6 +29,7 @@ class WorkerController
             'steps' => $job->steps()->get(['name', 'status'])->pluck('status', 'name'),
             'video' => $video->only(['id', 'title', 'origin', 'duration_sec', 'width', 'height', 'storage_key', 'proxy_key', 'source_channel_title']) + ['dir' => $video->dir()],
             'transcript' => $video->transcript?->only(['language', 'words', 'speakers']),
+            'ai' => $job->workspace?->aiConfig(),
             'media_root' => Media::path(''),
         ]);
     }
@@ -71,7 +72,8 @@ class WorkerController
 
             case 'transcript':
                 // Transkrip boleh kosong: laga tanpa komentator & clip manual tetap diproses (gol dari energi audio).
-                $d = $request->validate(['language' => ['required', 'string'], 'words' => ['present', 'array'], 'speakers' => ['array']]);
+                $d = $request->validate(['language' => ['nullable', 'string', 'max:8'], 'words' => ['present', 'array'], 'speakers' => ['array']]);
+                $d['language'] = $d['language'] ?: 'und'; // tanpa ucapan: bahasa tidak terdeteksi
                 Transcript::updateOrCreate(['source_video_id' => $video->id], $d + ['speakers' => []]);
                 break;
 
@@ -101,8 +103,8 @@ class WorkerController
                             'title_options' => $c['title_options'] ?? [],
                             'caption_template' => $job->settings['caption_template'] ?? 'bold_pop',
                             'caption_style' => ['position' => 'bottom', 'uppercase' => false, 'emoji' => false],
-                            'crop' => $c['crop'] ?? ['mode' => 'center', 'x' => 0.5],
-                            'source_credit' => $video->origin === 'youtube',
+                            'crop' => $c['crop'] ?? Clip::DEFAULT_CROP,
+                            'source_credit' => $video->isImported(),
                             'channel_watermark' => $video->workspace->watermark_text && $video->workspace->watermark_default,
                             'quality' => $c['quality'] ?? [],
                             'translated_words' => $c['translated_words'] ?? null,
@@ -255,7 +257,7 @@ class WorkerController
         $ws = $clip->workspace()->with(['plan', 'brandKit'])->first();
 
         return response()->json([
-            'clip' => $clip->only(['id', 'rank', 'start_ms', 'end_ms', 'caption_template', 'caption_style', 'crop', 'final_key', 'preview_key']) + ['segments' => $clip->segmentList()],
+            'clip' => $clip->only(['id', 'rank', 'start_ms', 'end_ms', 'caption_template', 'caption_style', 'crop', 'final_key', 'preview_key']) + ['segments' => $clip->segmentList(), 'output' => $clip->outputFormat()],
             'words' => $clip->setRelation('video', $video)->words(),
             'source_words' => $clip->sourceWords(),
             'language' => $video->transcript?->language,
@@ -297,6 +299,7 @@ class WorkerController
                 'source_channel' => $video->source_channel_title,
                 'vars' => app(DescriptionTemplates::class)->variablesFor($clip),
             ],
+            'ai' => $ws->aiConfig(),
             'media_root' => Media::path(''),
         ]);
     }
@@ -333,6 +336,7 @@ class WorkerController
             'language' => $video->transcript?->language,
             'content_type' => $video->latestJob?->settings['content_type'] ?? null,
             'vocabulary' => $video->workspace->custom_vocabulary ?? [],
+            'ai' => $video->workspace->aiConfig(),
             'transcript_sample' => mb_substr(implode(' … ', $sample), 0, 1600),
             'clips' => $clips,
         ]);
